@@ -83,11 +83,18 @@ jobs:
         shell: pwsh
         env:
           SIGNPATH_API_TOKEN: ${{ secrets.SIGNPATH_API_TOKEN }}
+          SIGNPATH_ORGANIZATION_ID: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          SIGNPATH_PROJECT_SLUG: ${{ vars.SIGNPATH_PROJECT_SLUG }}
+          SIGNPATH_ARTIFACT_CONFIGURATION_SLUG: ${{ vars.SIGNPATH_ARTIFACT_CONFIGURATION_SLUG }}
           SIGNPATH_RELEASE_ENABLED: ${{ vars.SIGNPATH_RELEASE_ENABLED }}
           INPUT_POLICY: ${{ inputs.signpath_policy }}
           GITHUB_REF: ${{ github.ref }}
         run: |
           $hasToken = -not [string]::IsNullOrWhiteSpace($env:SIGNPATH_API_TOKEN)
+          $orgId = if (-not [string]::IsNullOrWhiteSpace($env:SIGNPATH_ORGANIZATION_ID)) { $env:SIGNPATH_ORGANIZATION_ID.Trim() } else { '' }
+          $hasOrgId = -not [string]::IsNullOrWhiteSpace($orgId)
+          $projectSlug = if (-not [string]::IsNullOrWhiteSpace($env:SIGNPATH_PROJECT_SLUG)) { $env:SIGNPATH_PROJECT_SLUG.Trim() } else { 'KuroCat-2K' }
+          $artifactConfigSlug = if (-not [string]::IsNullOrWhiteSpace($env:SIGNPATH_ARTIFACT_CONFIGURATION_SLUG)) { $env:SIGNPATH_ARTIFACT_CONFIGURATION_SLUG.Trim() } else { 'windows-zip' }
           $releaseEnabled = ($env:SIGNPATH_RELEASE_ENABLED -eq 'true')
           $policy = if ([string]::IsNullOrWhiteSpace($env:INPUT_POLICY) -or $env:INPUT_POLICY -eq 'auto') {
             if ($env:GITHUB_REF -like 'refs/tags/v*') {
@@ -98,10 +105,16 @@ jobs:
           } else {
             $env:INPUT_POLICY
           }
-          $enabled = ($hasToken -and $policy -ne 'none')
+          if ($hasToken -and -not $hasOrgId -and $policy -ne 'none') {
+            Write-Warning "SIGNPATH_API_TOKEN is configured, but repository variable SIGNPATH_ORGANIZATION_ID is empty; skipping SignPath signing."
+          }
+          $enabled = ($hasToken -and $hasOrgId -and $policy -ne 'none')
           "enabled=$($enabled.ToString().ToLower())" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
           "policy=$policy" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
-          Write-Host "SignPath config: enabled=$enabled policy=$policy hasToken=$hasToken releaseEnabled=$releaseEnabled"
+          "organization_id=$orgId" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          "project_slug=$projectSlug" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          "artifact_configuration_slug=$artifactConfigSlug" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          Write-Host "SignPath config: enabled=$enabled policy=$policy hasToken=$hasToken hasOrgId=$hasOrgId projectSlug=$projectSlug artifactConfigSlug=$artifactConfigSlug releaseEnabled=$releaseEnabled"
 
       - name: Build Tauri app binary (Windows x64)
         run: npm run tauri -- build --no-bundle
@@ -121,10 +134,10 @@ jobs:
         uses: SignPath/github-action-submit-signing-request@v3
         with:
           api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
-          organization-id: fdef69d3-799e-4659-8742-3d7031f38376
-          project-slug: KuroCat
+          organization-id: ${{ steps.signpath_cfg.outputs.organization_id }}
+          project-slug: ${{ steps.signpath_cfg.outputs.project_slug }}
           signing-policy-slug: ${{ steps.signpath_cfg.outputs.policy }}
-          artifact-configuration-slug: windows-zip
+          artifact-configuration-slug: ${{ steps.signpath_cfg.outputs.artifact_configuration_slug }}
           github-artifact-id: ${{ steps.upload-unsigned-exe.outputs.artifact-id }}
           wait-for-completion: true
           output-artifact-directory: signed-exe
@@ -192,10 +205,10 @@ jobs:
         uses: SignPath/github-action-submit-signing-request@v3
         with:
           api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
-          organization-id: fdef69d3-799e-4659-8742-3d7031f38376
-          project-slug: KuroCat
+          organization-id: ${{ steps.signpath_cfg.outputs.organization_id }}
+          project-slug: ${{ steps.signpath_cfg.outputs.project_slug }}
           signing-policy-slug: ${{ steps.signpath_cfg.outputs.policy }}
-          artifact-configuration-slug: windows-zip
+          artifact-configuration-slug: ${{ steps.signpath_cfg.outputs.artifact_configuration_slug }}
           github-artifact-id: ${{ steps.upload-unsigned-installer.outputs.artifact-id }}
           wait-for-completion: true
           output-artifact-directory: signed-installer
