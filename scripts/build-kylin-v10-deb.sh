@@ -93,8 +93,8 @@ install -m 0644 "$ROOT_DIR/src-tauri/icons/128x128@2x.png" "$STAGE_DIR/usr/share
 
 cat > "$STAGE_DIR/usr/share/applications/KuroCat.desktop" <<'EOF'
 [Desktop Entry]
-Name=KuroCat
-Name[zh_CN]=KuroCat 小黑猫
+Name=KuroCat-2K
+Name[zh_CN]=KuroCat-2K（二开版）
 Comment=Minimalist desktop cat typing & mouse companion (UOS 20 / KylinOS V10 SP1 edition)
 Comment[zh_CN]=极简轻量桌面打字伴侣猫（统信 UOS 20 / 银河麒麟 V10 SP1 兼容版）
 Exec=/usr/bin/KuroCat
@@ -125,7 +125,7 @@ Description: KuroCat-2K (community fork of KuroCat) desktop cat typing & mouse c
 EOF
 chmod 0644 "$STAGE_DIR/DEBIAN/control"
 
-OUT_DEB="$OUT_DIR/KuroCat-${TAG}-kylin-v10-${DEB_ARCH}.deb"
+OUT_DEB="$OUT_DIR/KuroCat-2K-${TAG}-kylin-v10-${DEB_ARCH}.deb"
 mkdir -p "$OUT_DIR"
 dpkg-deb --root-owner-group --build "$STAGE_DIR" "$OUT_DEB"
 echo "=== Built DEB: $OUT_DEB ==="
@@ -133,7 +133,7 @@ dpkg-deb -I "$OUT_DEB"
 ls -lh "$OUT_DEB"
 
 echo "=== [5/5] Assemble portable green archive (.tar.gz) ==="
-BUNDLE_NAME="KuroCat-${TAG}-uos20-kylin-${DEB_ARCH}"
+BUNDLE_NAME="KuroCat-2K-${TAG}-uos20-kylin-${DEB_ARCH}"
 DST_DIR="$TAR_STAGE_DIR/$BUNDLE_NAME"
 mkdir -p "$DST_DIR"
 
@@ -162,10 +162,10 @@ EOF
 chmod 0755 "$DST_DIR/run.sh"
 
 cat > "$DST_DIR/README.txt" <<EOF
-KuroCat ${TAG} — 统信 UOS 20 / 银河麒麟 V10 SP1 通用兼容版（${DEB_ARCH} · glibc 2.28+）
+KuroCat-2K ${TAG}（基于 MIT 开源项目 qianyiai/KuroCat 非官方二次开发版）— 统信 UOS 20 / 银河麒麟 V10 SP1 通用兼容版（${DEB_ARCH} · glibc 2.28+）
 
-官网：https://kurocat.org
-开源仓库：https://github.com/qianyiai/KuroCat
+开源仓库：https://github.com/YuanXia119/KuroCat-2K
+原项目：https://github.com/qianyiai/KuroCat
 
 一、适用系统
 - 统信 UOS 20 专业版 / 家庭版（含 1070 / 麒麟 9000C ARM64 与 x86_64，glibc 2.28）
@@ -180,9 +180,9 @@ KuroCat ${TAG} — 统信 UOS 20 / 银河麒麟 V10 SP1 通用兼容版（${DEB_
      或直接设置环境变量：
      KUROCAT_SOFTWARE_RENDER=1 ./KuroCat
 2. .deb 安装包方式：
-   - 终端执行：sudo dpkg -i KuroCat-${TAG}-kylin-v10-${DEB_ARCH}.deb
+   - 终端执行：sudo dpkg -i KuroCat-2K-${TAG}-kylin-v10-${DEB_ARCH}.deb
    - 若提示缺少依赖：sudo apt --fix-broken install
-   - 安装后在「开始菜单」找到「KuroCat 小黑猫」，或终端执行 KuroCat
+   - 安装后在「开始菜单」找到「KuroCat-2K（二开版）」，或终端执行 KuroCat
    - 卸载方法：sudo apt remove kuro-cat-pet
 
 三、统信 UOS 20 常见问题

@@ -7,7 +7,7 @@ Free code signing provided by [SignPath.io](https://signpath.io/), certificate b
 This policy applies to official Windows binaries and installers published from the public [YuanXia119/KuroCat-2K](https://github.com/YuanXia119/KuroCat-2K) repository (an open-source fork/derivative of MIT-licensed [qianyiai/KuroCat](https://github.com/qianyiai/KuroCat)) via GitHub Actions on GitHub-hosted runners:
 
 - Main desktop executable (`KuroCat.exe`)
-- Windows NSIS installer (`KuroCat-*-x64-setup.exe`)
+- Windows NSIS installer (`KuroCat-2K-*-x64-setup.exe`)
 
 Only binaries built directly from source code in this repository are submitted for signing.
 

@@ -1,6 +1,6 @@
 <div align="center">
   <img src="docs/kurocat-icon.png" alt="KuroCat-2K" width="64" height="64" />
-  <h1>KuroCat-2K — 基于 KuroCat 二次开发的开源桌面打字小黑猫（支持自建联机中继）</h1>
+  <h1>KuroCat-2K（基于 qianyiai/KuroCat 非官方二次开发版）— 开源桌面打字小黑猫 &amp; 自建联机中继</h1>
   <p>
     <strong>非官方社区二次开发版 · 基于 MIT 开源项目 <a href="https://github.com/qianyiai/KuroCat">qianyiai/KuroCat</a>（v5.2.7）增强自建多入口联机中继与安全隔离</strong><br />
     <sub>Rust + Tauri v2 + Tokio/Axum · 独立维护 · 支持 Windows / macOS / Linux / 麒麟 / Android</sub>

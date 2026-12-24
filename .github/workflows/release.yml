@@ -124,7 +124,7 @@ jobs:
         id: upload-unsigned-exe
         uses: actions/upload-artifact@v4
         with:
-          name: kurocat-windows-x64-unsigned-exe
+          name: kurocat-2k-windows-x64-unsigned-exe
           path: src-tauri/target/release/KuroCat.exe
           retention-days: 1
 
@@ -187,16 +187,16 @@ jobs:
             Write-Error "NSIS installer not found under src-tauri/target/release/bundle/nsis/"
             exit 1
           }
-          Copy-Item -Force $nsis.FullName "KuroCat-$ver-x64-setup.exe"
-          Write-Host "Prepared installer: KuroCat-$ver-x64-setup.exe"
+          Copy-Item -Force $nsis.FullName "KuroCat-2K-$ver-x64-setup.exe"
+          Write-Host "Prepared installer: KuroCat-2K-$ver-x64-setup.exe"
 
       - name: Upload unsigned Windows NSIS installer for SignPath
         if: steps.signpath_cfg.outputs.enabled == 'true'
         id: upload-unsigned-installer
         uses: actions/upload-artifact@v4
         with:
-          name: kurocat-windows-x64-unsigned-installer
-          path: KuroCat-*-x64-setup.exe
+          name: kurocat-2k-windows-x64-unsigned-installer
+          path: KuroCat-2K-*-x64-setup.exe
           retention-days: 1
 
       - name: Sign Windows NSIS installer with SignPath
@@ -219,7 +219,7 @@ jobs:
         env:
           SIGNPATH_POLICY: ${{ steps.signpath_cfg.outputs.policy }}
         run: |
-          $signed = Get-ChildItem -Path "signed-installer" -Filter "KuroCat-*-x64-setup.exe" -Recurse | Select-Object -First 1
+          $signed = Get-ChildItem -Path "signed-installer" -Filter "KuroCat-2K-*-x64-setup.exe" -Recurse | Select-Object -First 1
           if (-not $signed) {
             Write-Error "Signed installer not found under signed-installer/"
             Get-ChildItem -Path "signed-installer" -Recurse | Format-Table FullName, Length
@@ -247,9 +247,9 @@ jobs:
       - name: Upload Windows artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: kurocat-windows-x64
+          name: kurocat-2k-windows-x64
           path: |
-            KuroCat-*-x64-setup.exe
+            KuroCat-2K-*-x64-setup.exe
 
       - name: Publish Windows assets to GitHub Release
         if: startsWith(github.ref, 'refs/tags/v')
@@ -257,7 +257,7 @@ jobs:
         with:
           draft: true
           files: |
-            KuroCat-*-x64-setup.exe
+            KuroCat-2K-*-x64-setup.exe
 
   build-macos:
     if: ${{ !(github.event_name == 'workflow_dispatch' && (inputs.linux_only || inputs.windows_only || inputs.loongarch64_only || inputs.kylin_only)) }}
@@ -304,7 +304,7 @@ jobs:
               TAG="v$(node -p "require('./package.json').version")"
             fi
           fi
-          APP_PATH="src-tauri/target/universal-apple-darwin/release/bundle/macos/KuroCat.app"
+          APP_PATH="src-tauri/target/universal-apple-darwin/release/bundle/macos/KuroCat-2K.app"
           test -d "$APP_PATH"
           echo "=== Verify macOS minimum version & Universal slices ==="
           plutil -p "$APP_PATH/Contents/Info.plist" | grep -i MinimumSystemVersion || true
@@ -317,20 +317,20 @@ jobs:
           mkdir -p dmg_staging
           cp -R "$APP_PATH" dmg_staging/
           ln -s /Applications dmg_staging/Applications
-          hdiutil create -volname "KuroCat" -srcfolder dmg_staging -ov -format UDZO "KuroCat-${TAG}-macos-universal.dmg"
-          tar -czf "KuroCat-${TAG}-macos-universal.app.tar.gz" -C "src-tauri/target/universal-apple-darwin/release/bundle/macos" "KuroCat.app"
-          ls -lh "KuroCat-${TAG}-macos-universal.dmg" "KuroCat-${TAG}-macos-universal.app.tar.gz"
+          hdiutil create -volname "KuroCat-2K" -srcfolder dmg_staging -ov -format UDZO "KuroCat-2K-${TAG}-macos-universal.dmg"
+          tar -czf "KuroCat-2K-${TAG}-macos-universal.app.tar.gz" -C "src-tauri/target/universal-apple-darwin/release/bundle/macos" "KuroCat-2K.app"
+          ls -lh "KuroCat-2K-${TAG}-macos-universal.dmg" "KuroCat-2K-${TAG}-macos-universal.app.tar.gz"
           echo "=== Verify the app inside each release artifact ==="
-          scripts/macos-codesign.sh verify-artifact "KuroCat-${TAG}-macos-universal.dmg" "$REQUIREMENT"
-          scripts/macos-codesign.sh verify-artifact "KuroCat-${TAG}-macos-universal.app.tar.gz" "$REQUIREMENT"
+          scripts/macos-codesign.sh verify-artifact "KuroCat-2K-${TAG}-macos-universal.dmg" "$REQUIREMENT"
+          scripts/macos-codesign.sh verify-artifact "KuroCat-2K-${TAG}-macos-universal.app.tar.gz" "$REQUIREMENT"
 
       - name: Upload macOS artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: kurocat-macos-universal
+          name: kurocat-2k-macos-universal
           path: |
-            KuroCat-*-macos-universal.dmg
-            KuroCat-*-macos-universal.app.tar.gz
+            KuroCat-2K-*-macos-universal.dmg
+            KuroCat-2K-*-macos-universal.app.tar.gz
 
       - name: Publish macOS assets to GitHub Release
         if: startsWith(github.ref, 'refs/tags/v')
@@ -338,8 +338,8 @@ jobs:
         with:
           draft: true
           files: |
-            KuroCat-*-macos-universal.dmg
-            KuroCat-*-macos-universal.app.tar.gz
+            KuroCat-2K-*-macos-universal.dmg
+            KuroCat-2K-*-macos-universal.app.tar.gz
 
   build-linux:
     if: ${{ !(github.event_name == 'workflow_dispatch' && (inputs.macos_only || inputs.windows_only || inputs.loongarch64_only || inputs.kylin_only)) }}
@@ -431,20 +431,20 @@ jobs:
           fi
           ARCH="${{ matrix.arch }}"
           DEB=$(ls src-tauri/target/release/bundle/deb/*.deb | head -n 1)
-          cp "$DEB" "KuroCat-${TAG}-linux-${ARCH}.deb"
+          cp "$DEB" "KuroCat-2K-${TAG}-linux-${ARCH}.deb"
           APPIMG=$(ls src-tauri/target/release/bundle/appimage/*.AppImage 2>/dev/null | head -n 1 || true)
           if [[ -n "$APPIMG" && -f "$APPIMG" ]]; then
-            cp "$APPIMG" "KuroCat-${TAG}-linux-${ARCH}.AppImage"
+            cp "$APPIMG" "KuroCat-2K-${TAG}-linux-${ARCH}.AppImage"
           fi
-          ls -lh KuroCat-${TAG}-linux-${ARCH}.*
+          ls -lh KuroCat-2K-${TAG}-linux-${ARCH}.*
 
       - name: Upload Linux artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: kurocat-linux-${{ matrix.arch }}
+          name: kurocat-2k-linux-${{ matrix.arch }}
           path: |
-            KuroCat-*-linux-${{ matrix.arch }}.deb
-            KuroCat-*-linux-${{ matrix.arch }}.AppImage
+            KuroCat-2K-*-linux-${{ matrix.arch }}.deb
+            KuroCat-2K-*-linux-${{ matrix.arch }}.AppImage
 
       - name: Publish Linux assets to GitHub Release
         if: startsWith(github.ref, 'refs/tags/v')
@@ -452,8 +452,8 @@ jobs:
         with:
           draft: true
           files: |
-            KuroCat-*-linux-${{ matrix.arch }}.deb
-            KuroCat-*-linux-${{ matrix.arch }}.AppImage
+            KuroCat-2K-*-linux-${{ matrix.arch }}.deb
+            KuroCat-2K-*-linux-${{ matrix.arch }}.AppImage
 
   build-linux-kylin-v10:
     if: ${{ !(github.event_name == 'workflow_dispatch' && (inputs.macos_only || inputs.windows_only || inputs.loongarch64_only)) }}
@@ -592,8 +592,8 @@ jobs:
           echo "=== [Debian 10 / glibc 2.28 Smoke 3/3] Portable .tar.gz run.sh verification ==="
           rm -rf /tmp/kurocat-tar-smoke
           mkdir -p /tmp/kurocat-tar-smoke
-          tar -xzf "KuroCat-${RELEASE_TAG}-uos20-kylin-${DEB_ARCH}.tar.gz" -C /tmp/kurocat-tar-smoke
-          "/tmp/kurocat-tar-smoke/KuroCat-${RELEASE_TAG}-uos20-kylin-${DEB_ARCH}/run.sh" --version
+          tar -xzf "KuroCat-2K-${RELEASE_TAG}-uos20-kylin-${DEB_ARCH}.tar.gz" -C /tmp/kurocat-tar-smoke
+          "/tmp/kurocat-tar-smoke/KuroCat-2K-${RELEASE_TAG}-uos20-kylin-${DEB_ARCH}/run.sh" --version
           DEBIAN10_EOF
 
       - name: Cross-container parity smoke test in Ubuntu 20.04 (glibc 2.31 / Kylin V10 SP1)
@@ -627,7 +627,7 @@ jobs:
 
           echo "=== Ubuntu 20.04 / Kylin V10 SP1 parity check ==="
           ldd --version | sed -n '1p'
-          dpkg -i "KuroCat-${RELEASE_TAG}-kylin-v10-${DEB_ARCH}.deb"
+          dpkg -i "KuroCat-2K-${RELEASE_TAG}-kylin-v10-${DEB_ARCH}.deb"
 
           echo "=== Dynamic libraries on Ubuntu 20.04 ==="
           LDD_OUT="$(ldd /usr/bin/KuroCat)"
@@ -673,16 +673,16 @@ jobs:
       - name: Print UOS 20 / Kylin V10 package checksums
         shell: bash
         run: |
-          ls -lh KuroCat-*-kylin-v10-${{ matrix.arch }}.deb KuroCat-*-uos20-kylin-${{ matrix.arch }}.tar.gz
-          sha256sum KuroCat-*-kylin-v10-${{ matrix.arch }}.deb KuroCat-*-uos20-kylin-${{ matrix.arch }}.tar.gz
+          ls -lh KuroCat-2K-*-kylin-v10-${{ matrix.arch }}.deb KuroCat-2K-*-uos20-kylin-${{ matrix.arch }}.tar.gz
+          sha256sum KuroCat-2K-*-kylin-v10-${{ matrix.arch }}.deb KuroCat-2K-*-uos20-kylin-${{ matrix.arch }}.tar.gz
 
       - name: Upload UOS 20 / Kylin V10 artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: kurocat-kylin-v10-${{ matrix.arch }}
+          name: kurocat-2k-kylin-v10-${{ matrix.arch }}
           path: |
-            KuroCat-*-kylin-v10-${{ matrix.arch }}.deb
-            KuroCat-*-uos20-kylin-${{ matrix.arch }}.tar.gz
+            KuroCat-2K-*-kylin-v10-${{ matrix.arch }}.deb
+            KuroCat-2K-*-uos20-kylin-${{ matrix.arch }}.tar.gz
 
       - name: Publish UOS 20 / Kylin V10 assets to GitHub Release
         if: startsWith(github.ref, 'refs/tags/v')
@@ -690,8 +690,8 @@ jobs:
         with:
           draft: true
           files: |
-            KuroCat-*-kylin-v10-${{ matrix.arch }}.deb
-            KuroCat-*-uos20-kylin-${{ matrix.arch }}.tar.gz
+            KuroCat-2K-*-kylin-v10-${{ matrix.arch }}.deb
+            KuroCat-2K-*-uos20-kylin-${{ matrix.arch }}.tar.gz
 
   build-linux-loongarch64:
     if: ${{ !(github.event_name == 'workflow_dispatch' && (inputs.macos_only || inputs.windows_only || inputs.kylin_only)) }}
@@ -767,10 +767,10 @@ jobs:
       - name: Upload LoongArch64 UOS 20 / Kylin V10 artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: kurocat-uos20-kylin-loongarch64
+          name: kurocat-2k-uos20-kylin-loongarch64
           path: |
-            KuroCat-*-uos20-kylin-loongarch64.deb
-            KuroCat-*-uos20-kylin-loongarch64.tar.gz
+            KuroCat-2K-*-uos20-kylin-loongarch64.deb
+            KuroCat-2K-*-uos20-kylin-loongarch64.tar.gz
 
       - name: Publish LoongArch64 UOS 20 / Kylin V10 assets to GitHub Release
         if: startsWith(github.ref, 'refs/tags/v')
@@ -778,5 +778,5 @@ jobs:
         with:
           draft: true
           files: |
-            KuroCat-*-uos20-kylin-loongarch64.deb
-            KuroCat-*-uos20-kylin-loongarch64.tar.gz
+            KuroCat-2K-*-uos20-kylin-loongarch64.deb
+            KuroCat-2K-*-uos20-kylin-loongarch64.tar.gz

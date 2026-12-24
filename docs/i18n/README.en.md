@@ -1,6 +1,6 @@
 <div align="center">
   <img src="../kurocat-icon.png" alt="KuroCat-2K" width="64" height="64" />
-  <h1>KuroCat-2K — Community Fork of KuroCat with Self-Hosted Multi-Route Visit Relay</h1>
+  <h1>KuroCat-2K (Unofficial Fork of qianyiai/KuroCat) — Open-Source Desktop Typing Cat &amp; Self-Hosted Visit Relay</h1>
   <p>
     <strong>Unofficial community fork based on MIT-licensed <a href="https://github.com/qianyiai/KuroCat">qianyiai/KuroCat</a> (v5.2.7) · Hardened self-hosted relay &amp; per-pool identity isolation</strong><br />
     <sub>Rust + Tauri v2 + Tokio/Axum · Independently maintained · Windows / macOS / Linux / Android</sub>

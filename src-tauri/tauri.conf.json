@@ -1,6 +1,6 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "KuroCat",
+  "productName": "KuroCat-2K",
   "version": "5.2.7",
   "identifier": "com.kurocat.pet",
   "build": {
@@ -15,7 +15,7 @@
     "windows": [
       {
         "label": "main",
-        "title": "KuroCat-2K",
+        "title": "KuroCat-2K (Fork of qianyiai/KuroCat)",
         "width": 420,
         "height": 440,
         "resizable": false,

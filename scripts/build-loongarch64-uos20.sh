@@ -283,8 +283,8 @@ package_deb() {
 
   cat > "$stage/usr/share/applications/KuroCat.desktop" <<'EOF'
 [Desktop Entry]
-Name=KuroCat
-Name[zh_CN]=KuroCat 小黑猫
+Name=KuroCat-2K
+Name[zh_CN]=KuroCat-2K（二开版）
 Comment=Minimalist desktop cat typing & mouse companion (UOS 20 / KylinOS V10 LoongArch64)
 Comment[zh_CN]=极简轻量桌面打字伴侣猫（统信 UOS 20 / 银河麒麟 V10 龙芯版）
 Exec=/usr/bin/KuroCat
@@ -317,7 +317,7 @@ Description: KuroCat-2K (community fork of KuroCat) desktop cat typing & mouse c
 EOF
   chmod 0644 "$stage/DEBIAN/control"
 
-  local out_deb="$OUT_DIR/KuroCat-${TAG}-uos20-kylin-loongarch64.deb"
+  local out_deb="$OUT_DIR/KuroCat-2K-${TAG}-uos20-kylin-loongarch64.deb"
   mkdir -p "$OUT_DIR"
   dpkg-deb --root-owner-group --build "$stage" "$out_deb"
   rm -rf "$stage"
@@ -332,7 +332,7 @@ package_portable_tarball() {
   echo "=== [4/4] Assemble portable green archive (.tar.gz) ==="
   local stage
   stage="$(mktemp -d)"
-  local bundle_name="KuroCat-${TAG}-uos20-kylin-loongarch64"
+  local bundle_name="KuroCat-2K-${TAG}-uos20-kylin-loongarch64"
   local dst="$stage/$bundle_name"
   mkdir -p "$dst"
 
@@ -359,16 +359,16 @@ EOF
   chmod 0755 "$dst/run.sh"
 
   cat > "$dst/README-统信UOS20-龙芯使用说明.txt" <<EOF
-KuroCat ${TAG} — 统信 UOS 20 / 银河麒麟 V10 / Loongnix 20（龙芯 3A5000/3A6000 旧世界 ABI 1.0 版）
+KuroCat-2K ${TAG}（基于 MIT 开源项目 qianyiai/KuroCat 非官方二次开发版）— 统信 UOS 20 / 银河麒麟 V10 / Loongnix 20（龙芯 3A5000/3A6000 旧世界 ABI 1.0 版）
 
-官网：https://kurocat.org
-开源仓库：https://github.com/qianyiai/KuroCat
+开源仓库：https://github.com/YuanXia119/KuroCat-2K
+原项目：https://github.com/qianyiai/KuroCat
 
 一、如何运行（任选一种）
 1. 安装包方式（推荐）：
-   - 下载对应的 .deb 文件，终端执行：sudo dpkg -i KuroCat-${TAG}-uos20-kylin-loongarch64.deb
+   - 下载对应的 .deb 文件，终端执行：sudo dpkg -i KuroCat-2K-${TAG}-uos20-kylin-loongarch64.deb
    - 若提示缺少依赖：sudo apt --fix-broken install
-   - 安装后在「开始菜单」找到「KuroCat 小黑猫」，或终端执行 KuroCat
+   - 安装后在「开始菜单」找到「KuroCat-2K（二开版）」，或终端执行 KuroCat
 2. 绿色免安装方式（当前压缩包）：
    - 解压后终端进入本目录执行：./run.sh
    - 若 7A2000 集显 / 国产独显下 3D 卡顿或黑屏，可用纯 2D 轻量模式启动：./run.sh --2d
@@ -383,7 +383,7 @@ KuroCat ${TAG} — 统信 UOS 20 / 银河麒麟 V10 / Loongnix 20（龙芯 3A500
 EOF
   chmod 0644 "$dst/README-统信UOS20-龙芯使用说明.txt"
 
-  local out_tar="$OUT_DIR/KuroCat-${TAG}-uos20-kylin-loongarch64.tar.gz"
+  local out_tar="$OUT_DIR/KuroCat-2K-${TAG}-uos20-kylin-loongarch64.tar.gz"
   tar -czf "$out_tar" -C "$stage" "$bundle_name"
   rm -rf "$stage"
 
