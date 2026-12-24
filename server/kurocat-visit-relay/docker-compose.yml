@@ -1,0 +1,46 @@
+services:
+  kurocat-visit-relay:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: kurocat-visit-relay
+    restart: unless-stopped
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      BIND_ADDR: ${BIND_ADDR:-0.0.0.0:8787}
+      WS_PATH: ${WS_PATH:-/ws/visit}
+      NODE_ID: ${NODE_ID:-relay-main}
+      PUBLIC_REGION: ${PUBLIC_REGION:-self-hosted}
+      # 使用单横线插值：当 .env 显式设置 PERSIST_PATH= 时保留空值（纯内存模式）
+      PERSIST_PATH: ${PERSIST_PATH-/data/relay-state.json}
+      TRUST_PROXY_HEADERS: ${TRUST_PROXY_HEADERS-true}
+      TRUSTED_PROXIES: ${TRUSTED_PROXIES-127.0.0.1/8,::1/128,172.16.0.0/12}
+      REGISTER_TIMEOUT_SECS: ${REGISTER_TIMEOUT_SECS:-10}
+      WS_WRITE_TIMEOUT_SECS: ${WS_WRITE_TIMEOUT_SECS:-10}
+    ports:
+      # 建议生产环境绑定 127.0.0.1:8787:8787 并交由 Nginx / Caddy 终结 TLS
+      - "${HOST_BIND_PORT:-127.0.0.1:8787}:8787"
+    volumes:
+      # 使用命名卷自动继承镜像内 relay (UID 10001) 目录权限；
+      # 若改为宿主机绑定挂载 ./data:/data，请先执行: mkdir -p ./data && chown -R 10001:10001 ./data
+      - kurocat-relay-data:/data
+    ulimits:
+      nofile:
+        soft: 65536
+        hard: 65536
+    read_only: true
+    tmpfs:
+      - /tmp
+    security_opt:
+      - no-new-privileges:true
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8787/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 5s
+
+volumes:
+  kurocat-relay-data:

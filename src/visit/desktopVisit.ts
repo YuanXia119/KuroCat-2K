@@ -35,6 +35,26 @@ import {
 } from './visitAccessories3d';
 import { KuroVisitClient } from './visitClient';
 import {
+  OFFICIAL_IDENTITY_SCOPE,
+  OFFICIAL_POOL_ID,
+  SELF_HOSTED_POOL_ID,
+  createCustomRoutePoolId,
+  decodeRoutePoolShareCode,
+  deleteVisitRoutePool,
+  encodeRoutePoolShareCode,
+  extractPoolHostSet,
+  generatePoolIdentityScope,
+  getActiveVisitRoutePool,
+  getPoolIdentityScope,
+  loadVisitRouteConfig,
+  redactVisitRouteConfig,
+  resetVisitRouteConfig,
+  saveVisitRouteConfig,
+  upsertVisitRoutePool,
+  type VisitRouteConfig,
+  type VisitRoutePool,
+} from './visitRoutes';
+import {
   VISIT_CHAT_HISTORY_UPDATED_EVENT,
   VISIT_CHAT_MAX_PER_PEER,
   appendVisitChatBatch,
@@ -61,7 +81,6 @@ import {
   type VisitTreatFlavor,
 } from './visitToys';
 import {
-  DEFAULT_VISIT_WS_URL,
   UID_PATTERN,
   VISIT_EVENT_CMD,
   VISIT_EVENT_STATE,
@@ -94,6 +113,7 @@ import {
   isCanonicalOwnUid,
   saveVisitGuestProp,
   saveVisitNick,
+  saveVisitToken,
   saveVisitUid,
   updateFriendRemark,
   upsertSavedFriend,
@@ -609,8 +629,10 @@ function sanitizeIncomingAppearance(raw: unknown): VisitCatAppearance | null {
  * (treat feeding, red yarn ball, shared 25m focus Pomodoro + slacker catch, Polaroid photo, sticky notes).
  */
 export class DesktopVisitManager {
-  private myUid: string = getOrCreateVisitUid();
-  private readonly myToken: string = getOrCreateVisitToken();
+  private routeConfig: VisitRouteConfig = loadVisitRouteConfig();
+  private identityScope: string = getPoolIdentityScope(getActiveVisitRoutePool(this.routeConfig));
+  private myUid: string = getOrCreateVisitUid(this.identityScope);
+  private myToken: string = getOrCreateVisitToken(this.identityScope);
   private myNick: string = getSavedVisitNick();
   private myBreed: string;
   private doorPolicy: VisitDoorPolicy = getSavedVisitDoorPolicy();
@@ -664,8 +686,8 @@ export class DesktopVisitManager {
   private outgoingInvite: OutgoingInviteState | null = null;
   private room: VisitRoomState | null = null;
   private peerAppearance: VisitCatAppearance | null = null;
-  private recentFriends: RecentFriendEntry[] = getRecentFriends();
-  private savedFriends: SavedFriendEntry[] = getSavedFriends();
+  private recentFriends: RecentFriendEntry[] = getRecentFriends(this.identityScope);
+  private savedFriends: SavedFriendEntry[] = getSavedFriends(this.identityScope);
   private incomingFriendRequests: VisitIncomingFriendRequest[] = [];
   private lastNotice = '';
   private lastNoticeKind: VisitNoticeKind = 'info';
@@ -959,7 +981,7 @@ export class DesktopVisitManager {
     });
 
     this.client = new KuroVisitClient({
-      wsUrl: DEFAULT_VISIT_WS_URL,
+      routePool: getActiveVisitRoutePool(this.routeConfig),
       uid: this.myUid,
       token: this.myToken,
       nick: this.myNick,
@@ -967,9 +989,13 @@ export class DesktopVisitManager {
       doorPolicy: this.doorPolicy,
       friendUids: this.savedFriends.map((f) => f.uid),
       callbacks: {
-        onUidAssigned: (uid, reassigned) => {
-          this.myUid = saveVisitUid(uid);
-          if (this.host.isTauri && isCanonicalOwnUid(this.myUid)) {
+        onRouteChange: () => {
+          this.broadcastState();
+        },
+        onUidAssigned: (uid, reassigned, scope) => {
+          if (scope !== this.identityScope) return;
+          this.myUid = saveVisitUid(uid, scope);
+          if (this.host.isTauri && scope === OFFICIAL_IDENTITY_SCOPE && isCanonicalOwnUid(this.myUid)) {
             void invoke('sync_client_uid', { uid: this.myUid }).catch(() => {});
           }
           if (reassigned) {
@@ -977,6 +1003,12 @@ export class DesktopVisitManager {
             this.lastNoticeKind = 'info';
           }
           this.broadcastState();
+        },
+        onTokenAssigned: (token, scope) => {
+          const saved = saveVisitToken(token, scope);
+          if (scope === this.identityScope) {
+            this.myToken = saved;
+          }
         },
         onStatusChange: (status, info) => {
           this.status = status;
@@ -1184,8 +1216,8 @@ export class DesktopVisitManager {
               },
             };
             if (peerUid && UID_PATTERN.test(peerUid)) {
-              this.savedFriends = upsertSavedFriend(peerUid, peerNick, peerNick, peerBreed);
-              this.recentFriends = rememberRecentFriend(peerUid, peerNick);
+              this.savedFriends = upsertSavedFriend(peerUid, peerNick, peerNick, peerBreed, this.identityScope);
+              this.recentFriends = rememberRecentFriend(peerUid, peerNick, this.identityScope);
               this.client.updateDoorPolicy(
                 this.doorPolicy,
                 this.savedFriends.map((f) => f.uid),
@@ -1233,8 +1265,8 @@ export class DesktopVisitManager {
         onUidFriendAccepted: ({ peerUid, peerNick, peerBreed }) => {
           this.incomingFriendRequests = this.incomingFriendRequests.filter((r) => r.fromUid !== peerUid);
           if (peerUid && UID_PATTERN.test(peerUid)) {
-            this.savedFriends = upsertSavedFriend(peerUid, peerNick, peerNick, peerBreed);
-            this.recentFriends = rememberRecentFriend(peerUid, peerNick);
+            this.savedFriends = upsertSavedFriend(peerUid, peerNick, peerNick, peerBreed, this.identityScope);
+            this.recentFriends = rememberRecentFriend(peerUid, peerNick, this.identityScope);
             this.client.updateDoorPolicy(
               this.doorPolicy,
               this.savedFriends.map((f) => f.uid),
@@ -1263,7 +1295,7 @@ export class DesktopVisitManager {
         onUidFriendRemoved: (peerUid) => {
           const hadFriend = this.savedFriends.some((f) => f.uid === peerUid);
           if (hadFriend) {
-            this.savedFriends = removeSavedFriend(peerUid);
+            this.savedFriends = removeSavedFriend(peerUid, this.identityScope);
             this.client.updateDoorPolicy(
               this.doorPolicy,
               this.savedFriends.map((f) => f.uid),
@@ -1324,7 +1356,7 @@ export class DesktopVisitManager {
           if (this.room && !this.demoMode) {
             this.room = { ...this.room, peer };
             if (!this.room.anonymous && UID_PATTERN.test(peer.uid)) {
-              this.recentFriends = rememberRecentFriend(peer.uid, peer.nick);
+              this.recentFriends = rememberRecentFriend(peer.uid, peer.nick, this.identityScope);
             }
             if (this.outgoingInvite) {
               this.outgoingInvite = { ...this.outgoingInvite, peerNick: this.getPeerDisplayName() };
@@ -2883,7 +2915,9 @@ export class DesktopVisitManager {
       const plazaChanged = Boolean(nextShortCode && nextShortCode !== this.lastSentPlazaShortCode);
       const baseDelayMs = plazaChanged ? 1000 : 150;
       const sinceLastSendMs = Date.now() - this.lastSkinSentAtMs;
-      const tokenCooldownMs = this.lastSkinSentAtMs > 0 ? Math.max(0, 1650 - sinceLastSendMs) : 0;
+      const isSelfHosted = getActiveVisitRoutePool(this.routeConfig).kind === 'self-hosted';
+      const minCooldownMs = isSelfHosted ? 550 : 1650;
+      const tokenCooldownMs = this.lastSkinSentAtMs > 0 ? Math.max(0, minCooldownMs - sinceLastSendMs) : 0;
       const delayMs = Math.max(baseDelayMs, tokenCooldownMs);
       this.appearanceSendTimer = window.setTimeout(() => {
         this.appearanceSendTimer = null;
@@ -5748,7 +5782,7 @@ export class DesktopVisitManager {
           this.broadcastState();
           break;
         case 'save-friend':
-          this.savedFriends = upsertSavedFriend(cmd.uid, cmd.remark, cmd.nick);
+          this.savedFriends = upsertSavedFriend(cmd.uid, cmd.remark, cmd.nick, undefined, this.identityScope);
           this.client.updateDoorPolicy(
             this.doorPolicy,
             this.savedFriends.map((f) => f.uid),
@@ -5797,14 +5831,14 @@ export class DesktopVisitManager {
           this.broadcastState();
           break;
         case 'update-friend-remark':
-          this.savedFriends = updateFriendRemark(cmd.uid, cmd.remark);
+          this.savedFriends = updateFriendRemark(cmd.uid, cmd.remark, this.identityScope);
           if (this.outgoingKnock) {
             this.renderOutgoingInviteBar();
           }
           this.broadcastState();
           break;
         case 'delete-friend':
-          this.savedFriends = removeSavedFriend(cmd.uid);
+          this.savedFriends = removeSavedFriend(cmd.uid, this.identityScope);
           this.client.removeUidFriend(cmd.uid);
           this.client.updateDoorPolicy(
             this.doorPolicy,
@@ -5844,9 +5878,236 @@ export class DesktopVisitManager {
           this.visitMenuOpen = false;
           this.syncConnectionLifecycle();
           break;
+        case 'route-select-pool': {
+          const targetPool = this.routeConfig.pools.find((p) => p.id === cmd.poolId);
+          if (!targetPool) break;
+          if (!targetPool.entries.some((e) => e.enabled)) {
+            this.lastNotice = '该线路池暂无可用入口，请先点击「编辑线路」添加地址';
+            this.lastNoticeKind = 'warn';
+            this.broadcastState();
+            break;
+          }
+          if (this.room && !this.demoMode) {
+            this.exitVisit(true);
+          }
+          if (this.matching) {
+            this.cancelRandomMatch();
+          }
+          this.routeConfig = saveVisitRouteConfig({
+            ...this.routeConfig,
+            activePoolId: targetPool.id,
+          });
+          this.syncActivePoolContext(this.shouldMaintainConnection());
+          this.lastNotice = `🌐 已切换至「${targetPool.name}」`;
+          this.lastNoticeKind = 'info';
+          this.broadcastState();
+          break;
+        }
+        case 'route-pin-entry': {
+          const activePool = getActiveVisitRoutePool(this.routeConfig);
+          const nextPool = { ...activePool, pinnedEntryId: cmd.entryId };
+          this.routeConfig = upsertVisitRoutePool(this.routeConfig, nextPool, false);
+          this.client.setPinnedEntry(cmd.entryId, {
+            reconnectNow: this.shouldMaintainConnection(),
+          });
+          this.broadcastState();
+          break;
+        }
+        case 'route-probe': {
+          void this.client.probeCurrentPool(1800).then((results) => {
+            const best = results.find((r) => r.ok);
+            if (best) {
+              this.lastNotice = best.fallback
+                ? `⚡ 线路探测完成（${best.label} 可达）`
+                : `⚡ 最快线路：${best.label} (${best.rttMs}ms)`;
+              this.lastNoticeKind = 'ok';
+              const activePool = getActiveVisitRoutePool(this.routeConfig);
+              if (
+                !activePool.pinnedEntryId &&
+                this.status !== 'online' &&
+                !this.room &&
+                this.shouldMaintainConnection()
+              ) {
+                this.syncActivePoolContext(true);
+              }
+            } else {
+              this.lastNotice = '⚠️ 当前服务池暂无可达入口，请检查网络或地址';
+              this.lastNoticeKind = 'warn';
+            }
+            this.broadcastState();
+          });
+          break;
+        }
+        case 'route-save-pool': {
+          const prevActiveId = this.routeConfig.activePoolId;
+          const prevActiveScope = this.identityScope;
+          const existingPool = this.routeConfig.pools.find((p) => p.id === cmd.pool.id);
+          const nextPool: VisitRoutePool = { ...cmd.pool };
+          const keyMode = cmd.keyMode ?? (nextPool.accessKey !== undefined ? 'set' : 'keep');
+          if (keyMode === 'clear') {
+            delete nextPool.accessKey;
+          } else if (keyMode === 'keep') {
+            if (existingPool?.accessKey) nextPool.accessKey = existingPool.accessKey;
+            else delete nextPool.accessKey;
+          }
+          const activate = cmd.activate !== false;
+          this.routeConfig = upsertVisitRoutePool(this.routeConfig, nextPool, activate);
+          const nextActive = getActiveVisitRoutePool(this.routeConfig);
+          const nextScope = getPoolIdentityScope(nextActive);
+          if (nextActive.id === cmd.pool.id || nextActive.id !== prevActiveId || nextScope !== prevActiveScope) {
+            if (this.room && !this.demoMode && (nextActive.id !== prevActiveId || nextScope !== prevActiveScope)) {
+              this.exitVisit(true);
+            }
+            if (this.matching && (nextActive.id !== prevActiveId || nextScope !== prevActiveScope)) {
+              this.cancelRandomMatch();
+            }
+            this.syncActivePoolContext(this.shouldMaintainConnection());
+          }
+          this.lastNotice = `✓ 已保存「${cmd.pool.name}」线路配置`;
+          this.lastNoticeKind = 'ok';
+          this.broadcastState();
+          break;
+        }
+        case 'route-delete-pool': {
+          if (cmd.poolId === OFFICIAL_POOL_ID || cmd.poolId === SELF_HOSTED_POOL_ID) break;
+          const wasActive = this.routeConfig.activePoolId === cmd.poolId;
+          if (wasActive && this.room && !this.demoMode) {
+            this.exitVisit(true);
+          }
+          if (wasActive && this.matching) {
+            this.cancelRandomMatch();
+          }
+          this.routeConfig = deleteVisitRoutePool(this.routeConfig, cmd.poolId);
+          if (wasActive) {
+            this.syncActivePoolContext(this.shouldMaintainConnection());
+          }
+          this.broadcastState();
+          break;
+        }
+        case 'route-copy-share': {
+          const targetPool = cmd.poolId
+            ? this.routeConfig.pools.find((p) => p.id === cmd.poolId)
+            : getActiveVisitRoutePool(this.routeConfig);
+          if (!targetPool || !targetPool.entries.some((e) => e.enabled)) {
+            this.lastNotice = '当前服务池暂无可分享的线路入口';
+            this.lastNoticeKind = 'warn';
+            this.broadcastState();
+            break;
+          }
+          const includeAccessKey = Boolean(cmd.includeKey);
+          const code = encodeRoutePoolShareCode(targetPool, { includeAccessKey });
+          void copyTextToClipboard(code).then((ok) => {
+            this.lastNotice = ok
+              ? includeAccessKey
+                ? `✓ 已复制「${targetPool.name}」分享码（含访问密钥，请仅发给可信好友）`
+                : `✓ 已复制「${targetPool.name}」分享码（不含访问密钥）`
+              : '复制分享码失败，请重试';
+            this.lastNoticeKind = ok ? 'ok' : 'error';
+            this.broadcastState();
+          });
+          break;
+        }
+        case 'route-import-share': {
+          const decoded = decodeRoutePoolShareCode(cmd.code);
+          if (!decoded.ok) {
+            this.lastNotice = `⚠️ ${decoded.error}`;
+            this.lastNoticeKind = 'error';
+            this.broadcastState();
+            break;
+          }
+          const importedHosts = extractPoolHostSet(decoded.pool.entries);
+          const matchingSelfPool = this.routeConfig.pools.find((p) => {
+            if (p.kind !== 'self-hosted' || p.entries.length === 0) return false;
+            const existingUrls = new Set(p.entries.map((e) => e.wsUrl));
+            const importedUrls = decoded.pool.entries.map((e) => e.wsUrl);
+            return existingUrls.size === importedUrls.length && importedUrls.every((u) => existingUrls.has(u));
+          });
+          let targetPool: VisitRoutePool;
+          if (matchingSelfPool) {
+            targetPool = {
+              ...decoded.pool,
+              id: matchingSelfPool.id,
+              builtin: matchingSelfPool.builtin,
+              identityScope: matchingSelfPool.identityScope,
+              accessKey: decoded.pool.accessKey ?? matchingSelfPool.accessKey,
+            };
+          } else {
+            const builtinSelf = this.routeConfig.pools.find((p) => p.id === SELF_HOSTED_POOL_ID);
+            if (builtinSelf && builtinSelf.entries.length === 0) {
+              targetPool = {
+                ...decoded.pool,
+                id: SELF_HOSTED_POOL_ID,
+                builtin: true,
+                identityScope: generatePoolIdentityScope(),
+              };
+            } else {
+              targetPool = {
+                ...decoded.pool,
+                id: createCustomRoutePoolId(this.routeConfig.pools.map((p) => p.id)),
+                builtin: false,
+                identityScope: generatePoolIdentityScope(),
+              };
+            }
+          }
+          if (importedHosts.size > 0 && this.room && !this.demoMode) {
+            this.exitVisit(true);
+          }
+          if (this.matching) {
+            this.cancelRandomMatch();
+          }
+          this.routeConfig = upsertVisitRoutePool(this.routeConfig, targetPool, true);
+          this.syncActivePoolContext(this.shouldMaintainConnection());
+          this.lastNotice = decoded.pool.accessKey
+            ? `✓ 已导入「${targetPool.name}」（${targetPool.entries.length} 条入口，含访问密钥）`
+            : `✓ 已导入「${targetPool.name}」（${targetPool.entries.length} 条入口，独立身份隔离）`;
+          this.lastNoticeKind = 'ok';
+          this.broadcastState();
+          break;
+        }
+        case 'route-reset-defaults': {
+          if (this.room && !this.demoMode) {
+            this.exitVisit(true);
+          }
+          if (this.matching) {
+            this.cancelRandomMatch();
+          }
+          this.routeConfig = resetVisitRouteConfig();
+          this.syncActivePoolContext(this.shouldMaintainConnection());
+          this.lastNotice = '已恢复默认联机线路配置';
+          this.lastNoticeKind = 'info';
+          this.broadcastState();
+          break;
+        }
         default:
           break;
       }
+  }
+
+  private syncActivePoolContext(reconnectNow: boolean): void {
+    const activePool = getActiveVisitRoutePool(this.routeConfig);
+    const nextScope = getPoolIdentityScope(activePool);
+    const scopeChanged = nextScope !== this.identityScope;
+    if (scopeChanged) {
+      this.identityScope = nextScope;
+      this.myUid = getOrCreateVisitUid(nextScope);
+      this.myToken = getOrCreateVisitToken(nextScope);
+      this.recentFriends = getRecentFriends(nextScope);
+      this.savedFriends = getSavedFriends(nextScope);
+      this.incomingFriendRequests = [];
+      this.syncFriendRequestCardFromQueue();
+      this.resetSessionChatHistory();
+      this.uidFriendReqSentRoomId = null;
+    } else {
+      this.savedFriends = this.savedFriends.map((f) => (f.online ? { ...f, online: false } : f));
+    }
+    this.client.setRoutePool(activePool, {
+      reconnectNow,
+      identity: {
+        uid: this.myUid,
+        token: this.myToken,
+        friendUids: this.savedFriends.map((f) => f.uid),
+      },
+    });
   }
 
   public startLocalDemoKnock(breed = 'orange-tabby', nick = '大橘猫'): void {
@@ -6794,9 +7055,9 @@ export class DesktopVisitManager {
     this.syncHostKnittingSuppression();
     this.host.onVisitEnteredLive?.();
     if (!isDemo && !room.anonymous && UID_PATTERN.test(room.peer.uid)) {
-      this.recentFriends = rememberRecentFriend(room.peer.uid, room.peer.nick);
+      this.recentFriends = rememberRecentFriend(room.peer.uid, room.peer.nick, this.identityScope);
       if (this.savedFriends.some((f) => f.uid === room.peer.uid)) {
-        this.savedFriends = upsertSavedFriend(room.peer.uid, undefined, room.peer.nick, room.peer.breed);
+        this.savedFriends = upsertSavedFriend(room.peer.uid, undefined, room.peer.nick, room.peer.breed, this.identityScope);
       }
     }
 
@@ -7682,8 +7943,9 @@ export class DesktopVisitManager {
         const persistUid = this.getPersistablePeerUid();
         if (persistUid && (!payload.peerUid || payload.peerUid === persistUid)) {
           const seq = ++this.chatHistoryLoadSeq;
-          void listVisitChatHistory(persistUid).then((res) => {
-            if (seq !== this.chatHistoryLoadSeq || this.getPersistablePeerUid() !== persistUid) return;
+          const scope = this.identityScope;
+          void listVisitChatHistory(persistUid, scope).then((res) => {
+            if (seq !== this.chatHistoryLoadSeq || scope !== this.identityScope || this.getPersistablePeerUid() !== persistUid) return;
             this.chatHistoryEnabled = res.enabled;
             this.currentChatRecords = res.records.slice(-VISIT_CHAT_MAX_PER_PEER);
             this.renderChatHistoryViews(false);
@@ -7721,8 +7983,9 @@ export class DesktopVisitManager {
       return;
     }
     this.renderChatHistoryViews(false);
-    void listVisitChatHistory(persistUid).then((res) => {
-      if (seq !== this.chatHistoryLoadSeq || this.room?.roomId !== room.roomId) return;
+    const scope = this.identityScope;
+    void listVisitChatHistory(persistUid, scope).then((res) => {
+      if (seq !== this.chatHistoryLoadSeq || scope !== this.identityScope || this.room?.roomId !== room.roomId) return;
       this.chatHistoryEnabled = res.enabled;
       const merged = new Map<string, VisitChatRecord>();
       for (const r of res.records) merged.set(r.id, r);
@@ -7749,9 +8012,10 @@ export class DesktopVisitManager {
     if (!UID_PATTERN.test(peerUid)) return;
     const sessionRecords = [...this.currentChatRecords];
     const seq = ++this.chatHistoryLoadSeq;
+    const scope = this.identityScope;
     const syncAfterPromote = () => {
-      void listVisitChatHistory(peerUid).then((res) => {
-        if (seq !== this.chatHistoryLoadSeq || this.getPersistablePeerUid() !== peerUid) return;
+      void listVisitChatHistory(peerUid, scope).then((res) => {
+        if (seq !== this.chatHistoryLoadSeq || scope !== this.identityScope || this.getPersistablePeerUid() !== peerUid) return;
         this.chatHistoryEnabled = res.enabled;
         const merged = new Map<string, VisitChatRecord>();
         for (const r of res.records) merged.set(r.id, r);
@@ -7763,7 +8027,7 @@ export class DesktopVisitManager {
       });
     };
     if (this.chatHistoryEnabled && sessionRecords.length > 0) {
-      void appendVisitChatBatch(peerUid, sessionRecords).finally(syncAfterPromote);
+      void appendVisitChatBatch(peerUid, sessionRecords, scope).finally(syncAfterPromote);
     } else {
       syncAfterPromote();
     }
@@ -7792,7 +8056,7 @@ export class DesktopVisitManager {
     }
     const persistUid = this.getPersistablePeerUid();
     if (persistUid && this.chatHistoryEnabled) {
-      void appendVisitChatRecord(persistUid, rec);
+      void appendVisitChatRecord(persistUid, rec, this.identityScope);
     }
     if (dir === 'peer' && !this.chatOpen && !this.coopChatOpen) {
       this.unreadChatCount = Math.min(99, this.unreadChatCount + 1);
@@ -7814,7 +8078,7 @@ export class DesktopVisitManager {
     }
     const persistUid = this.getPersistablePeerUid();
     if (persistUid && this.chatHistoryEnabled) {
-      void updateVisitChatRecordText(persistUid, targetId, clean);
+      void updateVisitChatRecordText(persistUid, targetId, clean, this.identityScope);
     }
   }
 
@@ -7878,7 +8142,7 @@ export class DesktopVisitManager {
     this.renderChatHistoryViews(false);
     const persistUid = this.getPersistablePeerUid();
     if (persistUid) {
-      await clearVisitChatHistory(persistUid);
+      await clearVisitChatHistory(persistUid, this.identityScope);
     }
   }
 
@@ -8243,6 +8507,7 @@ export class DesktopVisitManager {
       return;
     }
     if (t === 'v_note') {
+      if (this.room && !this.demoMode && this.room.freeChatUnlocked === false) return;
       const text = typeof msg.text === 'string' ? msg.text.trim().slice(0, 36) : '';
       const gift = typeof msg.gift === 'string' && msg.gift ? msg.gift.slice(0, 6) : '📝';
       if (text) {
@@ -8283,6 +8548,15 @@ export class DesktopVisitManager {
       return;
     }
     if (t === 'v_bubble' || t === 'p_bubble') {
+      if (this.room && !this.demoMode && this.room.freeChatUnlocked === false) {
+        if (t !== 'v_bubble') return;
+        const presetId = typeof msg.presetId === 'string' ? msg.presetId.trim() : '';
+        const preset = VISIT_STRANGER_PRESETS.find((p) => p.id === presetId);
+        if (!preset) return;
+        this.showGuestBubble(`💬 ${preset.text}`, 4800);
+        this.recordChatMessage('peer', 'bubble', preset.text);
+        return;
+      }
       const txt = String(msg.text || '').trim().slice(0, 32);
       if (txt) {
         this.showGuestBubble(`💬 ${txt}`, 4800);
@@ -9048,6 +9322,7 @@ export class DesktopVisitManager {
     return {
       myUid: this.myUid,
       myNick: this.myNick,
+      identityScope: this.identityScope,
       status: this.status,
       rttMs: this.rttMs,
       onlineCount: this.onlineCount,
@@ -9070,6 +9345,8 @@ export class DesktopVisitManager {
       incomingFriendRequests: this.incomingFriendRequests,
       notice: this.lastNotice || undefined,
       noticeKind: this.lastNotice ? this.lastNoticeKind : undefined,
+      route: this.client.getRouteInfo(),
+      routeConfig: redactVisitRouteConfig(this.routeConfig),
     };
   }
 

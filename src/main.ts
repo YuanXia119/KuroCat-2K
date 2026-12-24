@@ -64,6 +64,11 @@ import {
 import type { ImportedPianoPiece } from './piano/pianoImport';
 import type { DesktopVisitManager } from './visit/desktopVisit';
 import {
+  getActiveVisitRoutePool,
+  getPoolIdentityScope,
+  loadVisitRouteConfig,
+} from './visit/visitRoutes';
+import {
   isCanonicalOwnUid,
   VISIT_DOOR_POLICY_STORAGE_KEY,
   VISIT_EVENT_CMD,
@@ -4877,8 +4882,9 @@ function shouldAutoBootDesktopVisit(): boolean {
     if (window.localStorage.getItem(VISIT_OPTED_IN_STORAGE_KEY) === '1') {
       return true;
     }
-    // Default door policy is 'friends': auto-boot when saved friends exist or user opted in.
-    return getSavedFriends().length > 0;
+    // Default door policy is 'friends': auto-boot when saved friends exist in the active pool or user opted in.
+    const activeScope = getPoolIdentityScope(getActiveVisitRoutePool(loadVisitRouteConfig()));
+    return getSavedFriends(activeScope).length > 0;
   } catch {
     return false;
   }
@@ -9706,7 +9712,7 @@ function openUpdateChangelogUrl(): void {
   const url =
     latestUpdateInfo?.changelogUrl ||
     latestUpdateInfo?.releaseUrl ||
-    'https://github.com/qianyiai/KuroCat/releases/latest';
+    'https://github.com/YuanXia119/KuroCat-2K/releases/latest';
   if (isTauriRuntime) {
     void invoke('open_release_page', { url });
   } else {

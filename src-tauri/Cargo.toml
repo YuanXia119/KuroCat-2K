@@ -1,8 +1,8 @@
 [package]
 name = "kuro-cat-pet"
 version = "5.2.7"
-description = "Cross-platform desktop cat typing & mouse companion for Windows and macOS"
-authors = ["Kevin Hao"]
+description = "KuroCat-2K (fork of qianyiai/KuroCat) — Cross-platform desktop cat typing & mouse companion with self-hosted visit relay"
+authors = ["KuroCat Contributors", "YuanXia"]
 edition = "2021"
 
 [lib]

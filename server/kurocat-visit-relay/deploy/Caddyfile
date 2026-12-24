@@ -1,0 +1,36 @@
+# KuroCat 自建中继 — Caddy 自动 HTTPS 模板
+
+# 1) 核心源站入口（自动申请与续签 Let's Encrypt 证书）
+relay.example.com {
+    @ws_or_health {
+        path /ws/visit /health
+    }
+    reverse_proxy @ws_or_health 127.0.0.1:8787 {
+        flush_interval -1
+        # Caddy 默认自动追加 X-Forwarded-For；若前方有边缘节点，请将边缘 IP 加入服务端 TRUSTED_PROXIES。
+    }
+
+    @internal {
+        path /metrics /admin/*
+        remote_ip 127.0.0.1 ::1
+    }
+    reverse_proxy @internal 127.0.0.1:8787
+
+    respond /metrics 403
+    respond /admin/* 403
+}
+
+# 2) 边缘中转入口（可选：取消注释并替换为加速域名，多入口共享同一个核心源站）
+# edge-cn.example.com {
+#     @ws_or_health {
+#         path /ws/visit /health
+#     }
+#     reverse_proxy @ws_or_health https://relay.example.com {
+#         flush_interval -1
+#         header_up Host relay.example.com
+#         header_up X-Real-IP {remote_host}
+#         transport http {
+#             tls_server_name relay.example.com
+#         }
+#     }
+# }

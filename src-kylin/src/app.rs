@@ -83,15 +83,16 @@ fn is_allowed_release_url(url: &str) -> bool {
     if u.chars().any(|c| c.is_control() || c.is_whitespace()) {
         return false;
     }
-    u.starts_with("https://github.com/qianyiai/KuroCat/")
-        || u.starts_with("https://kurocat.org/")
-        || u.starts_with("https://cnb.cool/kurocat/KuroCat/")
+    u == "https://github.com/YuanXia119/KuroCat-2K"
+        || u.starts_with("https://github.com/YuanXia119/KuroCat-2K/")
+        || u == "https://github.com/qianyiai/KuroCat"
+        || u.starts_with("https://github.com/qianyiai/KuroCat/")
 }
 
 fn resolve_safe_release_url(url: Option<&str>) -> &str {
     match url.map(str::trim) {
         Some(u) if is_allowed_release_url(u) => u,
-        _ => "https://github.com/qianyiai/KuroCat/releases/latest",
+        _ => "https://github.com/YuanXia119/KuroCat-2K/releases/latest",
     }
 }
 
@@ -6488,28 +6489,32 @@ mod tests {
     #[test]
     fn open_release_page_allowlist_and_fallback() {
         assert_eq!(
-            resolve_safe_release_url(Some(" https://kurocat.org/zh/changelog ")),
-            "https://kurocat.org/zh/changelog"
+            resolve_safe_release_url(Some(" https://github.com/YuanXia119/KuroCat-2K ")),
+            "https://github.com/YuanXia119/KuroCat-2K"
+        );
+        assert_eq!(
+            resolve_safe_release_url(Some("https://github.com/YuanXia119/KuroCat-2K/releases/tag/v5.2.7")),
+            "https://github.com/YuanXia119/KuroCat-2K/releases/tag/v5.2.7"
+        );
+        assert_eq!(
+            resolve_safe_release_url(Some("https://github.com/qianyiai/KuroCat")),
+            "https://github.com/qianyiai/KuroCat"
         );
         assert_eq!(
             resolve_safe_release_url(Some("https://github.com/qianyiai/KuroCat/releases/tag/v5.2.2")),
             "https://github.com/qianyiai/KuroCat/releases/tag/v5.2.2"
         );
         assert_eq!(
-            resolve_safe_release_url(Some("https://cnb.cool/kurocat/KuroCat/-/releases")),
-            "https://cnb.cool/kurocat/KuroCat/-/releases"
-        );
-        assert_eq!(
             resolve_safe_release_url(Some("https://kurocat.net/evil")),
-            "https://github.com/qianyiai/KuroCat/releases/latest"
+            "https://github.com/YuanXia119/KuroCat-2K/releases/latest"
         );
         assert_eq!(
             resolve_safe_release_url(None),
-            "https://github.com/qianyiai/KuroCat/releases/latest"
+            "https://github.com/YuanXia119/KuroCat-2K/releases/latest"
         );
         assert_eq!(
             resolve_safe_release_url(Some("")),
-            "https://github.com/qianyiai/KuroCat/releases/latest"
+            "https://github.com/YuanXia119/KuroCat-2K/releases/latest"
         );
     }
 

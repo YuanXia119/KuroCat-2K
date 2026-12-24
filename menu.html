@@ -3,7 +3,7 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>KuroCat Menu</title>
+    <title>KuroCat-2K Menu</title>
     <style>
       #btn-visit-door-cycle[data-mode='match-scope'],
       #btn-visit-door-cycle[data-mode='match-scope']:hover,
@@ -107,7 +107,7 @@
     <div id="context-menu" class="context-menu floating-side-menu tab-menu-layout scheme-a-menu">
       <!-- Top Bar -->
       <div class="menu-header-row">
-        <div class="menu-header" id="menu-header">🐈‍⬛ KuroCat 小黑猫</div>
+        <div class="menu-header" id="menu-header">🐈‍⬛ KuroCat-2K 小黑猫</div>
         <div class="menu-header-actions">
           <button
             class="header-icon-btn hidden"
@@ -1279,9 +1279,20 @@
         <div class="tab-panel hidden" data-tab-panel="visit">
           <section class="menu-card visit-tab-card" id="visit-card">
             <div class="visit-drawer-body">
-              <!-- Row 1: Compact Door Policy Cycle Pill (Default: Friends Only) -->
+              <!-- Row 1: Compact Door Policy Cycle Pill + Live Route Badge -->
               <div class="visit-drawer-top">
-                <span class="visit-door-label" id="visit-door-label">🚪 敲门权限</span>
+                <button
+                  class="visit-route-badge"
+                  type="button"
+                  id="btn-visit-route-badge"
+                  data-action="visit-toggle-route-panel"
+                  title="点击展开/收起联机线路与自建中继设置"
+                >
+                  <span class="visit-net-dot offline" id="visit-net-dot"></span>
+                  <span id="visit-net-text">未连线</span>
+                  <span class="visit-online-tag hidden" id="visit-online-tag">在线 0 猫</span>
+                </button>
+                <span class="visit-door-label hidden" id="visit-door-label">🚪 敲门权限</span>
                 <button
                   class="visit-door-cycle-btn"
                   type="button"
@@ -1446,6 +1457,72 @@
                 </div>
                 <div class="visit-match-vibe-grid" id="visit-match-vibe-grid" role="group" aria-label="指定盲盒匹配玩法（可再次点击取消）"></div>
                 <div class="visit-match-vibe-hint" id="visit-match-vibe-hint">直接点上方全池秒配 · 或点选下方指定玩法</div>
+              </div>
+            </div>
+          </section>
+
+          <!-- Collapsible Route Pool & Self-Hosted Relay Manager -->
+          <section class="inline-skills-section visit-route-section" id="visit-route-section">
+            <button
+              type="button"
+              class="inline-skills-head visit-coop-accordion-head"
+              id="btn-visit-route-accordion"
+              data-action="visit-toggle-route-panel"
+              aria-expanded="false"
+              aria-controls="visit-route-body"
+            >
+              <span class="card-title-group">
+                <span class="inline-skills-label">🌐 联机线路</span>
+                <span class="breed-count-badge" id="visit-route-pool-badge">官方</span>
+              </span>
+              <span class="visit-coop-accordion-right">
+                <span class="visit-coop-accordion-cue" id="visit-route-rtt-cue">线路管理</span>
+                <svg class="visit-coop-accordion-chevron" width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"></path></svg>
+              </span>
+            </button>
+            <div class="visit-route-body hidden" id="visit-route-body">
+              <div class="visit-route-pools" id="visit-route-pools" role="group" aria-label="切换中继服务池"></div>
+              <div class="visit-route-entries" id="visit-route-entries"></div>
+              <div class="visit-route-toolbar">
+                <button class="visit-mini-btn" type="button" id="btn-visit-probe-routes" data-action="visit-probe-routes">⚡ 测速</button>
+                <button class="visit-mini-btn" type="button" data-action="visit-toggle-route-editor">✏️ 编辑</button>
+                <button class="visit-mini-btn" type="button" data-action="visit-copy-route-share">📋 分享</button>
+                <button class="visit-mini-btn" type="button" data-action="visit-toggle-route-import">📥 导入</button>
+              </div>
+              <div class="visit-route-share-opts hidden" id="visit-route-share-opts">
+                <button
+                  class="visit-mini-btn visit-share-key-toggle"
+                  type="button"
+                  id="btn-visit-share-with-key"
+                  data-action="visit-toggle-share-key"
+                  aria-pressed="false"
+                  title="默认分享码不包含 Access Key；仅在你确认发给可信好友时开启"
+                >🔑 含密钥：关</button>
+              </div>
+              <div class="visit-route-status hidden" id="visit-route-status" role="status"></div>
+
+              <div class="visit-route-editor hidden" id="visit-route-editor">
+                <div class="visit-route-editor-row">
+                  <input id="vr-pool-name" class="visit-mini-input" type="text" maxlength="24" placeholder="服务池名称（如：我的猫窝中继）" />
+                  <input id="vr-pool-key" class="visit-mini-input" type="password" maxlength="128" placeholder="可选 Access Key（留空无密钥）" autocomplete="off" />
+                </div>
+                <div class="vr-entry-rows" id="vr-entry-rows"></div>
+                <div class="visit-route-editor-actions">
+                  <button class="visit-mini-btn" type="button" data-action="visit-add-route-row">+ 添加备线</button>
+                  <button class="visit-mini-btn hidden" type="button" id="btn-vr-clear-key" data-action="visit-clear-route-key">清除密钥</button>
+                  <button class="visit-mini-btn hidden vf-btn del" type="button" id="btn-vr-delete-pool" data-action="visit-delete-route-pool">删除此池</button>
+                  <button class="visit-mini-btn primary" type="button" data-action="visit-save-route-pool">保存并连接</button>
+                  <button class="visit-mini-btn" type="button" data-action="visit-toggle-route-editor">取消</button>
+                </div>
+                <div class="visit-route-hint">支持任意 wss:// 域名；ws:// 仅限 localhost / 局域网 / Tailscale 私网；不同自建服自动隔离身份与好友</div>
+              </div>
+
+              <div class="visit-route-import-box hidden" id="visit-route-import-box">
+                <input id="vr-import-input" class="visit-mini-input" type="text" placeholder="粘贴 kurocat-route://v1/... 或 JSON 配置" autocomplete="off" spellcheck="false" />
+                <div class="visit-route-editor-actions">
+                  <button class="visit-mini-btn primary" type="button" data-action="visit-submit-route-import">导入并切换</button>
+                  <button class="visit-mini-btn" type="button" data-action="visit-toggle-route-import">取消</button>
+                </div>
               </div>
             </div>
           </section>
@@ -2416,45 +2493,28 @@
         </div>
       </div>
 
-      <!-- Follow Author / Douyin QR Popover (Hover preview + Click lock) -->
+      <!-- About / Open-Source Fork Popover (Hover preview + Click lock) -->
       <div
         id="follow-popover"
         class="follow-popover is-hidden"
         role="dialog"
         aria-hidden="true"
-        aria-label="关注作者 · @谦一.KuroCat"
+        aria-label="KuroCat-2K · 开源二次开发版"
       >
         <div class="follow-popover-caret" id="follow-popover-caret" aria-hidden="true"></div>
         <div class="follow-popover-head">
-          <div class="follow-popover-title" id="follow-popover-title">关注作者 · @谦一.KuroCat</div>
-          <div class="follow-popover-sub" id="follow-popover-sub">开源项目，点个关注就是最大鼓励</div>
+          <div class="follow-popover-title" id="follow-popover-title">KuroCat-2K · 开源二次开发版</div>
+          <div class="follow-popover-sub" id="follow-popover-sub">基于 qianyiai/KuroCat 二次开发</div>
         </div>
-        <div class="follow-popover-zh" id="follow-popover-zh">
-          <div class="follow-popover-qr-wrap">
-            <div class="follow-popover-qr-frame">
-              <img
-                id="follow-popover-qr-img"
-                width="154"
-                height="154"
-                alt="抖音 @谦一.KuroCat 二维码"
-                draggable="false"
-              />
-            </div>
-          </div>
-          <button type="button" class="follow-popover-copy-btn" id="btn-follow-copy-dy">
-            📋 复制抖音号 846359441
-          </button>
-          <div class="follow-popover-foot">
-            <span id="follow-popover-foot-l">抖音扫码关注</span>
-            <span id="follow-popover-foot-r">催更 / 反馈都在这</span>
-          </div>
-        </div>
-        <div class="follow-popover-en hidden" id="follow-popover-en">
+        <div class="follow-popover-en" id="follow-popover-en">
           <button type="button" class="follow-popover-copy-btn" id="btn-follow-open-gh">
-            ⭐ Star on GitHub ↗
+            ⭐ GitHub 仓库 (KuroCat-2K) ↗
           </button>
           <button type="button" class="follow-popover-sec-btn" id="btn-follow-open-disc">
-            💬 Feedback &amp; Discussions ↗
+            💬 问题反馈 / Issues ↗
+          </button>
+          <button type="button" class="follow-popover-sec-btn" id="btn-follow-open-upstream">
+            🙏 原项目 qianyiai/KuroCat ↗
           </button>
         </div>
       </div>

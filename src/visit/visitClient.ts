@@ -1,8 +1,8 @@
 import {
   DEFAULT_VISIT_WS_URL,
   UID_PATTERN,
-  VISIT_TOKEN_STORAGE_KEY,
   normalizeUidInput,
+  type VisitActiveRouteInfo,
   type VisitCatAppearance,
   type VisitConnectionStatus,
   type VisitDoorPolicy,
@@ -13,7 +13,21 @@ import {
   type VisitMatchVibe,
   type VisitPeerProfile,
   type VisitRoomState,
+  type VisitRouteEntry,
+  type VisitRoutePool,
+  type VisitRouteProbeResult,
 } from './visitTypes';
+import {
+  OFFICIAL_IDENTITY_SCOPE,
+  OFFICIAL_POOL_ID,
+  OFFICIAL_VISIT_WS_URL,
+  getPoolIdentityScope,
+  probePoolRoutes,
+  validateVisitRedirectUrl,
+  validateVisitWsUrl,
+} from './visitRoutes';
+
+export { validateVisitRedirectUrl, validateVisitWsUrl };
 
 function parseVisitMatchVibe(raw: unknown): VisitMatchVibe {
   const s = typeof raw === 'string' ? raw.trim().toLowerCase() : '';
@@ -36,9 +50,20 @@ function parseNumMap(raw: unknown): Record<string, number> {
   return out;
 }
 
+export interface VisitClientTimeouts {
+  probeMs?: number;
+  handshakeMs?: number;
+  registerMs?: number;
+  pongMs?: number;
+  failoverDelayMs?: number;
+  cooldownMs?: number;
+}
+
 export interface VisitClientCallbacks {
   onStatusChange?: (status: VisitConnectionStatus, info: { rttMs: number; onlineCount: number; clockOffsetMs: number }) => void;
-  onUidAssigned?: (uid: string, reassigned: boolean) => void;
+  onRouteChange?: (info: VisitActiveRouteInfo) => void;
+  onUidAssigned?: (uid: string, reassigned: boolean, scope: string) => void;
+  onTokenAssigned?: (token: string, scope: string) => void;
   onIncomingKnock?: (knock: VisitIncomingKnock) => void;
   onKnockSent?: (targetUid: string, targetNick: string) => void;
   onKnockDeclined?: (targetUid: string, targetNick: string) => void;
@@ -72,89 +97,77 @@ export const VISIT_WS_OVERRIDE_STORAGE_KEY = 'kurocat_visit_ws_override';
 
 const RECONNECT_BASE_MS = 1200;
 const RECONNECT_MAX_MS = 24_000;
+const RECONNECT_AUTH_FAIL_MS = 30_000;
 const RECONNECT_GROWTH = 1.75;
+const PROBE_FRESH_MS = 30_000;
 const NTP_PING_BASE_MS = 15_000;
 const NTP_PING_JITTER_MS = 5_000;
 const REDIRECT_MAX_COUNT = 3;
 const REDIRECT_WINDOW_MS = 30_000;
 const REDIRECT_DELAY_MS = 50;
 
-function isDevRuntime(): boolean {
-  try {
-    const metaEnv = (import.meta as unknown as { env?: { DEV?: boolean } }).env;
-    if (metaEnv?.DEV) return true;
-  } catch {
-    // ignore
-  }
-  try {
-    const protocol = typeof window !== 'undefined' ? window.location.protocol.toLowerCase() : '';
-    const host = typeof window !== 'undefined' ? window.location.hostname.toLowerCase() : '';
-    if (protocol !== 'tauri:' && (host === 'localhost' || host === '127.0.0.1')) return true;
-  } catch {
-    // ignore
-  }
-  return false;
+const DEFAULT_TIMEOUTS: Required<VisitClientTimeouts> = {
+  probeMs: 1800,
+  handshakeMs: 4000,
+  registerMs: 3000,
+  pongMs: 8000,
+  failoverDelayMs: 350,
+  cooldownMs: 45_000,
+};
+
+type TimerHandle = ReturnType<typeof globalThis.setTimeout>;
+
+function setTimer(fn: () => void, ms: number): TimerHandle {
+  return globalThis.setTimeout(fn, ms);
 }
 
-/**
- * Strictly validates a Visit relay WebSocket URL:
- * - Production: `wss://` on `kurocat.org` or `*.kurocat.org` only
- * - Dev only: `ws://` (or `wss://`) on `127.0.0.1` or `localhost`
- * Rejects arbitrary untrusted domains, embedded credentials, and non-WS schemes.
- */
-export function validateVisitWsUrl(raw: unknown): string | null {
-  if (typeof raw !== 'string') return null;
-  const trimmed = raw.trim();
-  if (!trimmed || trimmed.length > 512) return null;
-  let parsed: URL;
-  try {
-    parsed = new URL(trimmed);
-  } catch {
-    return null;
-  }
-  if (parsed.username || parsed.password) return null;
-
-  const host = parsed.hostname.toLowerCase();
-  if (parsed.protocol === 'wss:') {
-    if (
-      host === 'kurocat.org' ||
-      (host.endsWith('.kurocat.org') &&
-        host.length > '.kurocat.org'.length &&
-        !host.startsWith('.') &&
-        !host.includes('..'))
-    ) {
-      return parsed.toString();
-    }
-    if (isDevRuntime() && (host === '127.0.0.1' || host === 'localhost')) {
-      return parsed.toString();
-    }
-    return null;
-  }
-
-  if (parsed.protocol === 'ws:') {
-    if (isDevRuntime() && (host === '127.0.0.1' || host === 'localhost')) {
-      return parsed.toString();
-    }
-    return null;
-  }
-
-  return null;
+function clearTimer(id: TimerHandle | null): void {
+  if (id !== null) globalThis.clearTimeout(id);
 }
 
-function loadValidatedVisitWsOverride(): string | null {
+function makeFallbackPool(wsUrl?: string): VisitRoutePool {
+  const valid = validateVisitWsUrl(wsUrl) ?? DEFAULT_VISIT_WS_URL;
+  let isOfficial = false;
   try {
-    if (typeof window === 'undefined' || !window.localStorage) return null;
-    const raw = window.localStorage.getItem(VISIT_WS_OVERRIDE_STORAGE_KEY);
-    return validateVisitWsUrl(raw);
+    const h = new URL(valid).hostname.toLowerCase();
+    isOfficial = h === 'kurocat.org' || h.endsWith('.kurocat.org');
   } catch {
-    return null;
+    isOfficial = false;
   }
+  return {
+    id: isOfficial ? OFFICIAL_POOL_ID : 'custom',
+    name: isOfficial ? '官方线路' : '自定义线路',
+    kind: isOfficial ? 'official' : 'self-hosted',
+    builtin: isOfficial,
+    identityScope: isOfficial ? OFFICIAL_IDENTITY_SCOPE : undefined,
+    pinnedEntryId: null,
+    entries: [
+      {
+        id: isOfficial ? 'official-main' : 'custom-main',
+        label: isOfficial ? 'kurocat.org 主线' : '自定义主线',
+        wsUrl: valid,
+        enabled: true,
+      },
+    ],
+  };
 }
 
 export class KuroVisitClient {
   private ws: WebSocket | null = null;
-  private readonly initialWsUrl: string;
+  private routePool: VisitRoutePool;
+  private identityScope: string;
+  private activeEntry: VisitRouteEntry;
   private wsUrl: string;
+  private redirected = false;
+  private failoverCount = 0;
+  private probing = false;
+  private lastProbeAt = 0;
+  private probeResults: VisitRouteProbeResult[] = [];
+  private entryCooldownUntil = new Map<string, number>();
+  private connectGen = 0;
+  private authFailed = false;
+  private readonly timeouts: Required<VisitClientTimeouts>;
+
   private uid: string;
   private token: string;
   private nick: string;
@@ -171,11 +184,15 @@ export class KuroVisitClient {
   private profileDirtyWhileConnecting = false;
   private reconnectDelayMs = RECONNECT_BASE_MS;
   private consecutiveFailures = 0;
-  private reconnectTimer: number | null = null;
-  private redirectTimer: number | null = null;
+  private reconnectTimer: TimerHandle | null = null;
+  private redirectTimer: TimerHandle | null = null;
+  private handshakeTimer: TimerHandle | null = null;
+  private registerTimer: TimerHandle | null = null;
   private redirectTimestamps: number[] = [];
-  private pingTimer: number | null = null;
-  private ntpBurstTimers: number[] = [];
+  private pingTimer: TimerHandle | null = null;
+  private pongWatchdogTimer: TimerHandle | null = null;
+  private lastPongAtMs = 0;
+  private ntpBurstTimers: TimerHandle[] = [];
 
   private rttMs = 40;
   private bestNtpRttMs = Infinity;
@@ -185,8 +202,20 @@ export class KuroVisitClient {
   private onlineCount = 1;
   private room: VisitRoomState | null = null;
 
+  private readonly handleNetworkOnline = (): void => {
+    if (this.disposed || this.intentionallyOffline) return;
+    this.entryCooldownUntil.clear();
+    if (this.status === 'reconnecting' && !this.isConnectedOrConnecting()) {
+      this.reconnectDelayMs = RECONNECT_BASE_MS;
+      this.authFailed = false;
+      this.connect();
+    }
+  };
+
   constructor(opts: {
     wsUrl?: string;
+    routePool?: VisitRoutePool;
+    timeouts?: VisitClientTimeouts;
     uid: string;
     token?: string;
     nick: string;
@@ -195,10 +224,19 @@ export class KuroVisitClient {
     friendUids?: string[];
     callbacks: VisitClientCallbacks;
   }) {
-    const overrideUrl = loadValidatedVisitWsOverride();
-    const fallbackUrl = validateVisitWsUrl(opts.wsUrl) ?? DEFAULT_VISIT_WS_URL;
-    this.initialWsUrl = overrideUrl ?? fallbackUrl;
-    this.wsUrl = this.initialWsUrl;
+    this.timeouts = {
+      probeMs: opts.timeouts?.probeMs ?? DEFAULT_TIMEOUTS.probeMs,
+      handshakeMs: opts.timeouts?.handshakeMs ?? DEFAULT_TIMEOUTS.handshakeMs,
+      registerMs: opts.timeouts?.registerMs ?? DEFAULT_TIMEOUTS.registerMs,
+      pongMs: opts.timeouts?.pongMs ?? DEFAULT_TIMEOUTS.pongMs,
+      failoverDelayMs: opts.timeouts?.failoverDelayMs ?? DEFAULT_TIMEOUTS.failoverDelayMs,
+      cooldownMs: opts.timeouts?.cooldownMs ?? DEFAULT_TIMEOUTS.cooldownMs,
+    };
+    this.routePool = opts.routePool ? this.clonePool(opts.routePool) : makeFallbackPool(opts.wsUrl);
+    this.identityScope = getPoolIdentityScope(this.routePool);
+    this.routePool.identityScope = this.identityScope;
+    this.activeEntry = this.pickInitialEntry();
+    this.wsUrl = validateVisitWsUrl(this.activeEntry.wsUrl) ?? OFFICIAL_VISIT_WS_URL;
     this.uid = opts.uid;
     this.token = opts.token || '';
     this.nick = opts.nick;
@@ -206,6 +244,197 @@ export class KuroVisitClient {
     this.doorPolicy = opts.doorPolicy ?? 'friends';
     this.friendUids = (opts.friendUids ?? []).slice(0, 200);
     this.cb = opts.callbacks;
+
+    if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+      window.addEventListener('online', this.handleNetworkOnline);
+    }
+  }
+
+  private clonePool(pool: VisitRoutePool): VisitRoutePool {
+    return {
+      ...pool,
+      allowedRedirectHosts: pool.allowedRedirectHosts ? [...pool.allowedRedirectHosts] : undefined,
+      entries: pool.entries.map((e) => ({ ...e })),
+    };
+  }
+
+  private getEnabledEntries(): VisitRouteEntry[] {
+    return this.routePool.entries.filter((e) => e.enabled && validateVisitWsUrl(e.wsUrl));
+  }
+
+  private isEntryCoolingDown(entryId: string, now = Date.now()): boolean {
+    const until = this.entryCooldownUntil.get(entryId);
+    if (!until) return false;
+    if (now >= until) {
+      this.entryCooldownUntil.delete(entryId);
+      return false;
+    }
+    return true;
+  }
+
+  private markEntryFailed(entryId: string): void {
+    this.entryCooldownUntil.set(entryId, Date.now() + this.timeouts.cooldownMs);
+  }
+
+  private pickBestAvailableEntry(excludeId?: string): VisitRouteEntry | null {
+    const enabled = this.getEnabledEntries();
+    if (enabled.length === 0) return null;
+    const now = Date.now();
+    const candidates = enabled.filter(
+      (e) => e.id !== excludeId && !this.isEntryCoolingDown(e.id, now),
+    );
+    if (candidates.length === 0) return null;
+    if (this.probeResults.length > 0 && now - this.lastProbeAt < PROBE_FRESH_MS) {
+      const okProbes = this.probeResults.filter((p) => p.ok);
+      for (const probe of okProbes) {
+        const hit = candidates.find((c) => c.id === probe.entryId);
+        if (hit) return hit;
+      }
+    }
+    return candidates[0];
+  }
+
+  private pickInitialEntry(): VisitRouteEntry {
+    const enabled = this.getEnabledEntries();
+    if (enabled.length === 0) {
+      return {
+        id: 'official-main',
+        label: 'kurocat.org 主线',
+        wsUrl: OFFICIAL_VISIT_WS_URL,
+        enabled: true,
+      };
+    }
+    if (this.routePool.pinnedEntryId) {
+      const pinned = enabled.find((e) => e.id === this.routePool.pinnedEntryId);
+      if (pinned) return pinned;
+    }
+    const available = this.pickBestAvailableEntry();
+    if (available) return available;
+    return enabled[0];
+  }
+
+  public getIdentityScope(): string {
+    return this.identityScope;
+  }
+
+  public getRouteInfo(): VisitActiveRouteInfo {
+    return {
+      poolId: this.routePool.id,
+      poolName: this.routePool.name,
+      poolKind: this.routePool.kind,
+      identityScope: this.identityScope,
+      entryId: this.activeEntry.id,
+      entryLabel: this.activeEntry.label,
+      wsUrl: this.wsUrl,
+      pinned: Boolean(
+        this.routePool.pinnedEntryId &&
+          this.routePool.pinnedEntryId === this.activeEntry.id,
+      ),
+      hasAccessKey: Boolean(this.routePool.accessKey && this.routePool.accessKey.trim()),
+      failoverCount: this.failoverCount,
+      redirected: this.redirected,
+      probing: this.probing,
+      lastProbeAt: this.lastProbeAt,
+      probes: this.probeResults.map((p) => ({ ...p })),
+    };
+  }
+
+  private emitRouteInfo(): void {
+    this.cb.onRouteChange?.(this.getRouteInfo());
+  }
+
+  public setRoutePool(
+    pool: VisitRoutePool,
+    opts?: {
+      reconnectNow?: boolean;
+      identity?: { uid: string; token: string; friendUids: string[] };
+    },
+  ): void {
+    const nextScope = getPoolIdentityScope(pool);
+    const poolChanged = pool.id !== this.routePool.id || nextScope !== this.identityScope;
+    this.routePool = this.clonePool(pool);
+    this.identityScope = nextScope;
+    this.routePool.identityScope = nextScope;
+    if (opts?.identity) {
+      this.uid = opts.identity.uid;
+      this.token = opts.identity.token;
+      this.friendUids = opts.identity.friendUids.slice(0, 200);
+    }
+    this.entryCooldownUntil.clear();
+    this.redirected = false;
+    this.authFailed = false;
+    this.consecutiveFailures = 0;
+    this.reconnectDelayMs = RECONNECT_BASE_MS;
+    if (poolChanged) {
+      this.probeResults = [];
+      this.lastProbeAt = 0;
+      this.failoverCount = 0;
+    }
+    this.activeEntry = this.pickInitialEntry();
+    this.wsUrl = validateVisitWsUrl(this.activeEntry.wsUrl) ?? OFFICIAL_VISIT_WS_URL;
+    this.emitRouteInfo();
+
+    if (opts?.reconnectNow && !this.disposed) {
+      this.reconnectWithFreshSocket();
+    } else if (poolChanged && this.isConnectedOrConnecting()) {
+      // Never keep an old socket open under a new identity scope.
+      this.disconnect();
+    }
+  }
+
+  public setPinnedEntry(entryId: string | null, opts?: { reconnectNow?: boolean }): void {
+    this.routePool.pinnedEntryId = entryId;
+    this.entryCooldownUntil.clear();
+    this.redirected = false;
+    this.authFailed = false;
+    this.consecutiveFailures = 0;
+    this.reconnectDelayMs = RECONNECT_BASE_MS;
+    this.activeEntry = this.pickInitialEntry();
+    this.wsUrl = validateVisitWsUrl(this.activeEntry.wsUrl) ?? OFFICIAL_VISIT_WS_URL;
+    this.emitRouteInfo();
+
+    if (opts?.reconnectNow && !this.disposed && !this.intentionallyOffline) {
+      this.reconnectWithFreshSocket();
+    }
+  }
+
+  public async probeCurrentPool(timeoutMs = this.timeouts.probeMs): Promise<VisitRouteProbeResult[]> {
+    this.probing = true;
+    this.emitRouteInfo();
+    try {
+      const results = await probePoolRoutes(this.routePool, timeoutMs);
+      this.probeResults = results;
+      this.lastProbeAt = Date.now();
+      return results;
+    } finally {
+      this.probing = false;
+      this.emitRouteInfo();
+    }
+  }
+
+  private reconnectWithFreshSocket(): void {
+    this.connectGen += 1;
+    this.intentionallyOffline = false;
+    this.clearTimers();
+    this.registerSent = false;
+    this.policyDirtyWhileConnecting = false;
+    this.profileDirtyWhileConnecting = false;
+    const oldWs = this.ws;
+    this.ws = null;
+    if (oldWs) {
+      try {
+        oldWs.close(1000, 'route_switch');
+      } catch {
+        // ignore
+      }
+    }
+    if (this.room) {
+      const oldPeer = this.room.peer;
+      this.room = null;
+      this.cb.onPeerLeft?.(oldPeer.uid, oldPeer.nick, 'route_switch');
+    }
+    this.setStatus('reconnecting');
+    this.connect();
   }
 
   public isConnectedOrConnecting(): boolean {
@@ -226,19 +455,139 @@ export class KuroVisitClient {
     this.profileDirtyWhileConnecting = false;
     this.setStatus(this.status === 'offline' ? 'connecting' : 'reconnecting');
 
+    const enabled = this.getEnabledEntries();
+    const shouldPreProbe =
+      enabled.length > 1 &&
+      !this.routePool.pinnedEntryId &&
+      !this.redirected &&
+      Date.now() - this.lastProbeAt >= PROBE_FRESH_MS;
+
+    const myGen = ++this.connectGen;
+    const myScope = this.identityScope;
+    if (shouldPreProbe) {
+      void this.probeCurrentPool(this.timeouts.probeMs).then((results) => {
+        if (this.disposed || this.intentionallyOffline || myGen !== this.connectGen || myScope !== this.identityScope) {
+          return;
+        }
+        const best = results.find((r) => r.ok && !this.isEntryCoolingDown(r.entryId));
+        if (best) {
+          const matched = enabled.find((e) => e.id === best.entryId);
+          if (matched) {
+            this.activeEntry = matched;
+            this.wsUrl = validateVisitWsUrl(matched.wsUrl) ?? this.wsUrl;
+            this.emitRouteInfo();
+          }
+        }
+        this.openSocketNow(myGen, myScope);
+      });
+      return;
+    }
+
+    this.openSocketNow(myGen, myScope);
+  }
+
+  private abortCurrentSocketAndFail(
+    ws: WebSocket,
+    socketGen: number,
+    socketScope: string,
+    reason: string,
+  ): void {
+    if (this.ws !== ws || socketGen !== this.connectGen || socketScope !== this.identityScope) {
+      return;
+    }
+    const failedEntryId = this.activeEntry.id;
+    const wasRedirected = this.redirected;
+    this.ws = null;
+    this.registerSent = false;
+    this.policyDirtyWhileConnecting = false;
+    this.profileDirtyWhileConnecting = false;
+    this.clearConnectionTimers();
+    this.clearPingTimers();
+    try {
+      ws.close(4000, reason);
+    } catch {
+      // ignore
+    }
+    if (this.room) {
+      const oldPeer = this.room.peer;
+      this.room = null;
+      this.cb.onPeerLeft?.(oldPeer.uid, oldPeer.nick, 'network_lost');
+    }
+    this.handleSocketFailure(failedEntryId, wasRedirected);
+  }
+
+  private handleSocketFailure(failedEntryId: string, wasRedirected: boolean): void {
+    if (this.disposed || this.intentionallyOffline) return;
+    this.consecutiveFailures += 1;
+    let quickFailover = false;
+
+    if (wasRedirected) {
+      this.redirected = false;
+      this.activeEntry = this.pickInitialEntry();
+      this.wsUrl = validateVisitWsUrl(this.activeEntry.wsUrl) ?? this.wsUrl;
+      this.consecutiveFailures = 0;
+      quickFailover = true;
+      this.emitRouteInfo();
+    } else if (!this.authFailed && !this.routePool.pinnedEntryId) {
+      this.markEntryFailed(failedEntryId);
+      const next = this.pickBestAvailableEntry(failedEntryId);
+      if (next) {
+        this.activeEntry = next;
+        this.wsUrl = validateVisitWsUrl(next.wsUrl) ?? this.wsUrl;
+        this.redirected = false;
+        this.failoverCount += 1;
+        this.consecutiveFailures = 0;
+        this.reconnectDelayMs = RECONNECT_BASE_MS;
+        quickFailover = true;
+        this.emitRouteInfo();
+      }
+    }
+
+    this.setStatus('reconnecting');
+    this.scheduleReconnect(quickFailover ? this.timeouts.failoverDelayMs : undefined);
+  }
+
+  private openSocketNow(myGen: number, myScope: string): void {
+    if (this.disposed || this.intentionallyOffline || myGen !== this.connectGen || myScope !== this.identityScope) {
+      return;
+    }
+    if (this.isConnectedOrConnecting()) return;
+
+    const safeUrl = validateVisitWsUrl(this.wsUrl);
+    if (!safeUrl) {
+      this.handleSocketFailure(this.activeEntry.id, this.redirected);
+      return;
+    }
+    this.wsUrl = safeUrl;
+
     let ws: WebSocket;
     try {
       ws = new WebSocket(this.wsUrl);
     } catch {
-      this.scheduleReconnect();
+      this.handleSocketFailure(this.activeEntry.id, this.redirected);
       return;
     }
     this.ws = ws;
 
+    this.clearConnectionTimers();
+    this.handshakeTimer = setTimer(() => {
+      this.handshakeTimer = null;
+      if (ws.readyState !== WebSocket.OPEN) {
+        this.abortCurrentSocketAndFail(ws, myGen, myScope, 'handshake_timeout');
+      }
+    }, this.timeouts.handshakeMs);
+
     ws.addEventListener('open', () => {
-      if (this.ws !== ws || this.disposed || this.intentionallyOffline) return;
+      if (this.ws !== ws || this.disposed || this.intentionallyOffline || myGen !== this.connectGen || myScope !== this.identityScope) {
+        return;
+      }
+      clearTimer(this.handshakeTimer);
+      this.handshakeTimer = null;
+
+      const accessKey = this.routePool.accessKey?.trim();
       this.sendRaw({
         t: 'register',
+        ...(accessKey ? { accessKey } : {}),
         uid: this.uid,
         ...(this.token ? { token: this.token } : {}),
         nick: this.nick,
@@ -247,10 +596,18 @@ export class KuroVisitClient {
         friendUids: this.friendUids.slice(0, 200),
       });
       this.registerSent = true;
+
+      clearTimer(this.registerTimer);
+      this.registerTimer = setTimer(() => {
+        this.registerTimer = null;
+        this.abortCurrentSocketAndFail(ws, myGen, myScope, 'register_timeout');
+      }, this.timeouts.registerMs);
     });
 
     ws.addEventListener('message', (ev) => {
-      if (this.ws !== ws || this.disposed || this.intentionallyOffline) return;
+      if (this.ws !== ws || this.disposed || this.intentionallyOffline || myGen !== this.connectGen || myScope !== this.identityScope) {
+        return;
+      }
       const rawStr = typeof ev.data === 'string' ? ev.data : '';
       if (!rawStr) return;
       let msg: Record<string, unknown>;
@@ -259,30 +616,25 @@ export class KuroVisitClient {
       } catch {
         return;
       }
-      this.handleMessage(msg, rawStr.length);
+      this.handleMessage(msg, rawStr.length, myScope);
     });
 
     ws.addEventListener('close', () => {
-      if (this.ws !== ws) return;
+      if (this.ws !== ws || myGen !== this.connectGen || myScope !== this.identityScope) return;
+      const failedEntryId = this.activeEntry.id;
+      const wasRedirected = this.redirected;
       this.ws = null;
       this.registerSent = false;
       this.policyDirtyWhileConnecting = false;
       this.profileDirtyWhileConnecting = false;
+      this.clearConnectionTimers();
       this.clearPingTimers();
       if (this.room) {
         const oldPeer = this.room.peer;
         this.room = null;
         this.cb.onPeerLeft?.(oldPeer.uid, oldPeer.nick, 'network_lost');
       }
-      if (!this.disposed && !this.intentionallyOffline) {
-        this.consecutiveFailures += 1;
-        // If a redirected node becomes unreachable for 3 consecutive attempts, fail back to gateway URL
-        if (this.wsUrl !== this.initialWsUrl && this.consecutiveFailures >= 3) {
-          this.wsUrl = this.initialWsUrl;
-        }
-        this.setStatus('reconnecting');
-        this.scheduleReconnect();
-      }
+      this.handleSocketFailure(failedEntryId, wasRedirected);
     });
 
     ws.addEventListener('error', () => {
@@ -292,6 +644,7 @@ export class KuroVisitClient {
 
   /** Gracefully disconnect and stay offline (0 server sockets) until `connect()` is called again. */
   public disconnect(): void {
+    this.connectGen += 1;
     this.intentionallyOffline = true;
     this.registerSent = false;
     this.policyDirtyWhileConnecting = false;
@@ -299,6 +652,7 @@ export class KuroVisitClient {
     this.clearTimers();
     this.reconnectDelayMs = RECONNECT_BASE_MS;
     this.consecutiveFailures = 0;
+    this.authFailed = false;
     const oldWs = this.ws;
     this.ws = null;
     if (oldWs) {
@@ -316,11 +670,15 @@ export class KuroVisitClient {
 
   public dispose(): void {
     this.disposed = true;
+    this.connectGen += 1;
     this.intentionallyOffline = true;
     this.registerSent = false;
     this.policyDirtyWhileConnecting = false;
     this.profileDirtyWhileConnecting = false;
     this.clearTimers();
+    if (typeof window !== 'undefined' && typeof window.removeEventListener === 'function') {
+      window.removeEventListener('online', this.handleNetworkOnline);
+    }
     const oldWs = this.ws;
     this.ws = null;
     if (oldWs) {
@@ -353,7 +711,7 @@ export class KuroVisitClient {
   /** Trigger an immediate NTP ping pair (e.g. right before synchronized 4K piano start). */
   public refreshClockSync(): void {
     this.sendNtpPing();
-    const tid = window.setTimeout(() => {
+    const tid = setTimer(() => {
       this.ntpBurstTimers = this.ntpBurstTimers.filter((id) => id !== tid);
       this.sendNtpPing();
     }, 180);
@@ -477,10 +835,11 @@ export class KuroVisitClient {
     }
   }
 
-  private handleMessage(msg: Record<string, unknown>, rawBytes: number): void {
+  private handleMessage(msg: Record<string, unknown>, rawBytes: number, scope: string): void {
     const t = String(msg.t || '');
 
     if (t === 'redirect') {
+      this.clearConnectionTimers();
       this.handleRedirect(msg.url);
       return;
     }
@@ -490,29 +849,34 @@ export class KuroVisitClient {
       const nextTok = typeof msg.token === 'string' ? msg.token.trim() : '';
       if (nextTok && /^[0-9a-f]{32,64}$/i.test(nextTok)) {
         this.token = nextTok;
-        try {
-          localStorage.setItem(VISIT_TOKEN_STORAGE_KEY, nextTok);
-        } catch {
-          // ignore
-        }
+        this.cb.onTokenAssigned?.(nextTok, scope);
       }
       if (nextUid && UID_PATTERN.test(nextUid)) {
         const changed = nextUid !== this.uid;
         this.uid = nextUid;
-        this.cb.onUidAssigned?.(nextUid, changed || true);
+        this.cb.onUidAssigned?.(nextUid, changed || true, scope);
       }
       return;
     }
 
     if (t === 'registered') {
+      this.clearConnectionTimers();
+      this.entryCooldownUntil.delete(this.activeEntry.id);
       this.reconnectDelayMs = RECONNECT_BASE_MS;
       this.consecutiveFailures = 0;
+      this.authFailed = false;
+      this.lastPongAtMs = Date.now();
+      const returnedTok = typeof msg.token === 'string' ? msg.token.trim() : '';
+      if (returnedTok && /^[0-9a-f]{32,64}$/i.test(returnedTok) && returnedTok !== this.token) {
+        this.token = returnedTok;
+        this.cb.onTokenAssigned?.(returnedTok, scope);
+      }
       const assignedUid = typeof msg.uid === 'string' ? normalizeUidInput(msg.uid) : '';
       if (assignedUid && UID_PATTERN.test(assignedUid)) {
         const changed = assignedUid !== this.uid;
         this.uid = assignedUid;
         if (changed || Boolean(msg.assigned)) {
-          this.cb.onUidAssigned?.(assignedUid, changed);
+          this.cb.onUidAssigned?.(assignedUid, changed, scope);
         }
       }
       const assignedNick = typeof msg.nick === 'string' ? msg.nick.trim() : '';
@@ -525,6 +889,7 @@ export class KuroVisitClient {
       this.bestNtpRttMs = Infinity;
       this.bestNtpAtMs = 0;
       this.hasNtpLock = false;
+      this.emitRouteInfo();
       this.setStatus('online');
       if (this.policyDirtyWhileConnecting) {
         this.policyDirtyWhileConnecting = false;
@@ -546,18 +911,22 @@ export class KuroVisitClient {
       this.clearPingTimers();
       this.sendNtpPing();
       for (const delayMs of [220, 480, 820]) {
-        const tid = window.setTimeout(() => {
+        const tid = setTimer(() => {
           this.ntpBurstTimers = this.ntpBurstTimers.filter((id) => id !== tid);
           this.sendNtpPing();
         }, delayMs);
         this.ntpBurstTimers.push(tid);
       }
-      // Stagger periodic NTP pings (15s..20s) so 50K-100K clients never lockstep!
       this.scheduleNextNtpPing();
       return;
     }
 
     if (t === 'pong') {
+      this.lastPongAtMs = Date.now();
+      if (this.pongWatchdogTimer !== null) {
+        clearTimer(this.pongWatchdogTimer);
+        this.pongWatchdogTimer = null;
+      }
       const c0 = Number(msg.c0 ?? 0);
       const srvMs = Number(msg.s ?? 0);
       if (c0 > 0 && srvMs > 0) {
@@ -565,7 +934,6 @@ export class KuroVisitClient {
         const rtt = Math.max(4, Math.min(2000, now - c0));
         const sampleOffset = srvMs - (c0 + rtt / 2);
         this.rttMs = this.rttMs <= 0 ? Math.round(rtt) : Math.round(this.rttMs * 0.45 + rtt * 0.55);
-        // Age out stale minimum-RTT lock after 75s so routing changes adapt cleanly
         if (now - this.bestNtpAtMs > 75_000) {
           this.bestNtpRttMs = Math.min(this.bestNtpRttMs * 1.25, rtt + 40);
         }
@@ -577,7 +945,6 @@ export class KuroVisitClient {
             : this.clockOffsetMs * 0.35 + sampleOffset * 0.65;
           this.hasNtpLock = true;
         } else if (rtt <= this.bestNtpRttMs * 1.45) {
-          // Moderate-RTT sample nudges gently; high-jitter lag spikes are ignored for clock offset!
           this.clockOffsetMs = this.clockOffsetMs * 0.88 + sampleOffset * 0.12;
         }
         this.emitStatus();
@@ -874,7 +1241,13 @@ export class KuroVisitClient {
     }
 
     if (t === 'error') {
-      this.cb.onError?.(String(msg.code || 'ERR'), String(msg.msg || '连接异常'));
+      const code = String(msg.code || 'ERR');
+      if (code === 'UNAUTHORIZED') {
+        this.clearConnectionTimers();
+        this.authFailed = true;
+        this.reconnectDelayMs = RECONNECT_AUTH_FAIL_MS;
+      }
+      this.cb.onError?.(code, String(msg.msg || '连接异常'));
       return;
     }
 
@@ -885,7 +1258,7 @@ export class KuroVisitClient {
 
   private handleRedirect(rawUrl: unknown): void {
     if (this.disposed || this.intentionallyOffline) return;
-    const nextUrl = validateVisitWsUrl(rawUrl);
+    const nextUrl = validateVisitRedirectUrl(rawUrl, this.routePool, this.wsUrl);
     if (!nextUrl) return;
 
     const now = Date.now();
@@ -895,12 +1268,15 @@ export class KuroVisitClient {
     }
     this.redirectTimestamps.push(now);
 
+    this.connectGen += 1;
     this.wsUrl = nextUrl;
+    this.redirected = true;
     this.consecutiveFailures = 0;
     this.registerSent = false;
     this.policyDirtyWhileConnecting = false;
     this.profileDirtyWhileConnecting = false;
     this.clearTimers();
+    this.emitRouteInfo();
 
     const oldWs = this.ws;
     this.ws = null;
@@ -919,7 +1295,7 @@ export class KuroVisitClient {
     }
 
     this.setStatus('reconnecting');
-    this.redirectTimer = window.setTimeout(() => {
+    this.redirectTimer = setTimer(() => {
       this.redirectTimer = null;
       if (this.disposed || this.intentionallyOffline) return;
       this.connect();
@@ -929,11 +1305,11 @@ export class KuroVisitClient {
   private scheduleNextNtpPing(): void {
     if (this.disposed || this.intentionallyOffline) return;
     if (this.pingTimer !== null) {
-      window.clearTimeout(this.pingTimer);
+      clearTimer(this.pingTimer);
       this.pingTimer = null;
     }
     const intervalMs = NTP_PING_BASE_MS + Math.floor(Math.random() * NTP_PING_JITTER_MS);
-    this.pingTimer = window.setTimeout(() => {
+    this.pingTimer = setTimer(() => {
       this.pingTimer = null;
       if (this.disposed || this.intentionallyOffline || this.status !== 'online') return;
       this.sendNtpPing();
@@ -942,8 +1318,20 @@ export class KuroVisitClient {
   }
 
   private sendNtpPing(): void {
-    if (this.ws?.readyState === WebSocket.OPEN) {
-      this.sendRaw({ t: 'ping', c0: Date.now() });
+    const ws = this.ws;
+    if (ws?.readyState !== WebSocket.OPEN) return;
+    const sentAt = Date.now();
+    const myGen = this.connectGen;
+    const myScope = this.identityScope;
+    this.sendRaw({ t: 'ping', c0: sentAt });
+    if (this.pongWatchdogTimer === null) {
+      this.pongWatchdogTimer = setTimer(() => {
+        this.pongWatchdogTimer = null;
+        if (this.disposed || this.intentionallyOffline) return;
+        if (this.ws === ws && ws.readyState === WebSocket.OPEN && this.lastPongAtMs < sentAt) {
+          this.abortCurrentSocketAndFail(ws, myGen, myScope, 'pong_timeout');
+        }
+      }, this.timeouts.pongMs);
     }
   }
 
@@ -960,37 +1348,48 @@ export class KuroVisitClient {
     });
   }
 
+  private clearConnectionTimers(): void {
+    clearTimer(this.handshakeTimer);
+    this.handshakeTimer = null;
+    clearTimer(this.registerTimer);
+    this.registerTimer = null;
+  }
+
   private clearPingTimers(): void {
-    if (this.pingTimer !== null) {
-      window.clearTimeout(this.pingTimer);
-      this.pingTimer = null;
-    }
+    clearTimer(this.pingTimer);
+    this.pingTimer = null;
+    clearTimer(this.pongWatchdogTimer);
+    this.pongWatchdogTimer = null;
     for (const id of this.ntpBurstTimers) {
-      window.clearTimeout(id);
+      clearTimer(id);
     }
     this.ntpBurstTimers = [];
   }
 
   private clearTimers(): void {
-    if (this.reconnectTimer !== null) {
-      window.clearTimeout(this.reconnectTimer);
-      this.reconnectTimer = null;
-    }
-    if (this.redirectTimer !== null) {
-      window.clearTimeout(this.redirectTimer);
-      this.redirectTimer = null;
-    }
+    clearTimer(this.reconnectTimer);
+    this.reconnectTimer = null;
+    clearTimer(this.redirectTimer);
+    this.redirectTimer = null;
+    this.clearConnectionTimers();
     this.clearPingTimers();
   }
 
-  private scheduleReconnect(): void {
+  private scheduleReconnect(overrideDelayMs?: number): void {
     if (this.disposed || this.intentionallyOffline) return;
-    if (this.reconnectTimer !== null) window.clearTimeout(this.reconnectTimer);
-    const baseDelay = this.reconnectDelayMs;
-    const jitter = 0.65 + Math.random() * 0.7;
-    const delay = Math.max(400, Math.round(baseDelay * jitter));
-    this.reconnectDelayMs = Math.min(RECONNECT_MAX_MS, Math.round(baseDelay * RECONNECT_GROWTH));
-    this.reconnectTimer = window.setTimeout(() => {
+    clearTimer(this.reconnectTimer);
+    let delay: number;
+    if (overrideDelayMs !== undefined) {
+      delay = overrideDelayMs;
+    } else if (this.authFailed) {
+      delay = RECONNECT_AUTH_FAIL_MS;
+    } else {
+      const baseDelay = this.reconnectDelayMs;
+      const jitter = 0.65 + Math.random() * 0.7;
+      delay = Math.max(400, Math.round(baseDelay * jitter));
+      this.reconnectDelayMs = Math.min(RECONNECT_MAX_MS, Math.round(baseDelay * RECONNECT_GROWTH));
+    }
+    this.reconnectTimer = setTimer(() => {
       this.reconnectTimer = null;
       this.connect();
     }, delay);

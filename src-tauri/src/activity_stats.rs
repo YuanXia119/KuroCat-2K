@@ -539,8 +539,7 @@ pub fn tick_daily_uptime() {
     }
 }
 
-/// Returns compact `<open_min>,<active_min>` string for the `X-KuroCat-Uptime` heartbeat header
-/// sent solely to `kurocat.org/releases/latest.json`.
+/// Returns compact `<open_min>,<active_min>` string (local-only; not sent to upstream servers in KuroCat-2K).
 pub fn get_daily_uptime_header() -> String {
     let today = now_local_clock().date_iso();
     let now_m = current_epoch_min();

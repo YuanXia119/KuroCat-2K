@@ -1,5 +1,4 @@
 import './style.css';
-import douyinFollowQrUrl from './assets/douyin-follow-qr.png';
 import { copyTextToClipboard } from './clipboardText';
 import { syncDeskOptions } from './deskOptions';
 import { invoke } from '@tauri-apps/api/core';
@@ -33,7 +32,20 @@ import {
   type VisitMatchVibe,
   type VisitMenuCommand,
   type VisitPublicSnapshot,
+  type VisitRouteEntry,
+  type VisitRoutePool,
 } from './visit/visitTypes';
+import {
+  OFFICIAL_IDENTITY_SCOPE,
+  OFFICIAL_POOL_ID,
+  SELF_HOSTED_POOL_ID,
+  decodeRoutePoolShareCode,
+  extractHostLabel,
+  getActiveVisitRoutePool,
+  getPoolIdentityScope,
+  loadVisitRouteConfig,
+  validateVisitWsUrl,
+} from './visit/visitRoutes';
 import {
   VISIT_CHAT_HISTORY_UPDATED_EVENT,
   clearVisitChatHistory,
@@ -706,131 +718,115 @@ const btnHeaderFollowEl = document.getElementById('btn-header-follow') as HTMLBu
 const followPopoverEl = document.getElementById('follow-popover') as HTMLDivElement | null;
 const followPopoverTitleEl = document.getElementById('follow-popover-title') as HTMLDivElement | null;
 const followPopoverSubEl = document.getElementById('follow-popover-sub') as HTMLDivElement | null;
-const followPopoverZhEl = document.getElementById('follow-popover-zh') as HTMLDivElement | null;
 const followPopoverEnEl = document.getElementById('follow-popover-en') as HTMLDivElement | null;
-const followPopoverQrImgEl = document.getElementById('follow-popover-qr-img') as HTMLImageElement | null;
-const btnFollowCopyDyEl = document.getElementById('btn-follow-copy-dy') as HTMLButtonElement | null;
-const followPopoverFootLEl = document.getElementById('follow-popover-foot-l') as HTMLSpanElement | null;
-const followPopoverFootREl = document.getElementById('follow-popover-foot-r') as HTMLSpanElement | null;
 const btnFollowOpenGhEl = document.getElementById('btn-follow-open-gh') as HTMLButtonElement | null;
 const btnFollowOpenDiscEl = document.getElementById('btn-follow-open-disc') as HTMLButtonElement | null;
+const btnFollowOpenUpstreamEl = document.getElementById('btn-follow-open-upstream') as HTMLButtonElement | null;
 
-const FOLLOW_DOUYIN_ID = '846359441';
 let followPopoverOpen = false;
 let followPopoverPinned = false;
 let followHoverOpenTimer: number | null = null;
 let followHoverCloseTimer: number | null = null;
-let followCopyResetTimer: number | null = null;
 
 interface FollowPopoverCopy {
-  isZh: boolean;
   btnTitle: string;
   title: string;
   sub: string;
-  copyBtn: string;
-  copiedBtn: string;
-  footL: string;
-  footR: string;
   ghBtn: string;
   discBtn: string;
+  upstreamBtn: string;
 }
 
 function getFollowPopoverCopy(): FollowPopoverCopy {
   const loc = getActiveLocale();
   if (loc === 'zh-CN') {
     return {
-      isZh: true,
-      btnTitle: '关注作者 / 反馈建议',
-      title: '关注作者 · @谦一.KuroCat',
-      sub: '开源项目，点个关注就是最大鼓励',
-      copyBtn: `📋 复制抖音号 ${FOLLOW_DOUYIN_ID}`,
-      copiedBtn: `✓ 已复制抖音号 ${FOLLOW_DOUYIN_ID}`,
-      footL: '抖音扫码关注',
-      footR: '催更 / 反馈都在这',
-      ghBtn: '',
-      discBtn: '',
+      btnTitle: '关于 KuroCat-2K / 反馈建议',
+      title: 'KuroCat-2K · 开源二次开发版',
+      sub: '基于 qianyiai/KuroCat 二次开发 · 独立维护',
+      ghBtn: '⭐ GitHub 仓库 (KuroCat-2K) ↗',
+      discBtn: '💬 问题反馈 / Issues ↗',
+      upstreamBtn: '🙏 原项目 qianyiai/KuroCat ↗',
     };
   }
   if (loc === 'zh-TW') {
     return {
-      isZh: true,
-      btnTitle: '追蹤作者 / 回饋建議',
-      title: '追蹤作者 · @謙一.KuroCat',
-      sub: '開源專案，點個追蹤就是最大鼓勵',
-      copyBtn: `📋 複製抖音號 ${FOLLOW_DOUYIN_ID}`,
-      copiedBtn: `✓ 已複製抖音號 ${FOLLOW_DOUYIN_ID}`,
-      footL: '抖音掃碼追蹤',
-      footR: '催更 / 回饋都在這',
-      ghBtn: '',
-      discBtn: '',
+      btnTitle: '關於 KuroCat-2K / 回饋建議',
+      title: 'KuroCat-2K · 開源二次開發版',
+      sub: '基於 qianyiai/KuroCat 二次開發 · 獨立維護',
+      ghBtn: '⭐ GitHub 倉庫 (KuroCat-2K) ↗',
+      discBtn: '💬 問題回饋 / Issues ↗',
+      upstreamBtn: '🙏 原專案 qianyiai/KuroCat ↗',
     };
   }
-  const byOverseas: Record<string, Omit<FollowPopoverCopy, 'isZh' | 'copyBtn' | 'copiedBtn' | 'footL' | 'footR'>> = {
+  const byOverseas: Record<string, FollowPopoverCopy> = {
     'ja-JP': {
-      btnTitle: '作者をフォロー / フィードバック',
-      title: 'KuroCat を応援・フィードバック',
-      sub: 'オープンソース開発 · Star が励みになります',
-      ghBtn: '⭐ GitHub で Star する ↗',
-      discBtn: '💬 フィードバック・要望 ↗',
+      btnTitle: 'KuroCat-2K について / フィードバック',
+      title: 'KuroCat-2K (Community Fork)',
+      sub: 'qianyiai/KuroCat をベースに二次開発',
+      ghBtn: '⭐ GitHub (KuroCat-2K) ↗',
+      discBtn: '💬 Issues / フィードバック ↗',
+      upstreamBtn: '🙏 元プロジェクト qianyiai/KuroCat ↗',
     },
     'ko-KR': {
-      btnTitle: '개발자 팔로우 / 피드백',
-      title: 'KuroCat 응원 & 피드백',
-      sub: '오픈소스 프로젝트 · Star가 큰 힘이 됩니다',
-      ghBtn: '⭐ GitHub Star 남기기 ↗',
-      discBtn: '💬 피드백 & 토론 ↗',
+      btnTitle: 'KuroCat-2K 정보 / 피드백',
+      title: 'KuroCat-2K (Community Fork)',
+      sub: 'qianyiai/KuroCat 기반 포크',
+      ghBtn: '⭐ GitHub (KuroCat-2K) ↗',
+      discBtn: '💬 Issues / 피드백 ↗',
+      upstreamBtn: '🙏 원본 프로젝트 qianyiai/KuroCat ↗',
     },
     'es-ES': {
-      btnTitle: 'Seguir y comentarios',
-      title: 'Apoyar a KuroCat',
-      sub: 'Proyecto open-source · tu Star nos motiva',
-      ghBtn: '⭐ Dar Star en GitHub ↗',
-      discBtn: '💬 Comentarios y comunidad ↗',
+      btnTitle: 'Acerca de KuroCat-2K / Feedback',
+      title: 'KuroCat-2K (Community Fork)',
+      sub: 'Basado en qianyiai/KuroCat (MIT)',
+      ghBtn: '⭐ GitHub (KuroCat-2K) ↗',
+      discBtn: '💬 Issues / Feedback ↗',
+      upstreamBtn: '🙏 Proyecto original qianyiai/KuroCat ↗',
     },
     'pt-BR': {
-      btnTitle: 'Seguir e feedback',
-      title: 'Apoiar o KuroCat',
-      sub: 'Projeto open-source · sua Star incentiva muito',
-      ghBtn: '⭐ Dar Star no GitHub ↗',
-      discBtn: '💬 Feedback e discussões ↗',
+      btnTitle: 'Sobre KuroCat-2K / Feedback',
+      title: 'KuroCat-2K (Community Fork)',
+      sub: 'Baseado em qianyiai/KuroCat (MIT)',
+      ghBtn: '⭐ GitHub (KuroCat-2K) ↗',
+      discBtn: '💬 Issues / Feedback ↗',
+      upstreamBtn: '🙏 Projeto original qianyiai/KuroCat ↗',
     },
     'ru-RU': {
-      btnTitle: 'Поддержать / Обратная связь',
-      title: 'Поддержать KuroCat',
-      sub: 'Open-source проект · ваша звезда вдохновляет',
-      ghBtn: '⭐ Поставить Star на GitHub ↗',
-      discBtn: '💬 Отзывы и предложения ↗',
+      btnTitle: 'О KuroCat-2K / Обратная связь',
+      title: 'KuroCat-2K (Community Fork)',
+      sub: 'Форк на базе qianyiai/KuroCat (MIT)',
+      ghBtn: '⭐ GitHub (KuroCat-2K) ↗',
+      discBtn: '💬 Issues / Обратная связь ↗',
+      upstreamBtn: '🙏 Оригинал qianyiai/KuroCat ↗',
     },
     'de-DE': {
-      btnTitle: 'Folgen & Feedback',
-      title: 'KuroCat unterstützen',
-      sub: 'Open-Source-Projekt · dein Star motiviert',
-      ghBtn: '⭐ Star auf GitHub geben ↗',
-      discBtn: '💬 Feedback & Diskussionen ↗',
+      btnTitle: 'Über KuroCat-2K / Feedback',
+      title: 'KuroCat-2K (Community Fork)',
+      sub: 'Fork basierend auf qianyiai/KuroCat (MIT)',
+      ghBtn: '⭐ GitHub (KuroCat-2K) ↗',
+      discBtn: '💬 Issues / Feedback ↗',
+      upstreamBtn: '🙏 Originalprojekt qianyiai/KuroCat ↗',
     },
     'ar-EG': {
-      btnTitle: 'متابعة واقتراحات',
-      title: 'دعم KuroCat',
-      sub: 'مشروع مفتوح المصدر · نجمتك تشجعنا',
-      ghBtn: '⭐ نجمة على GitHub ↗',
-      discBtn: '💬 الملاحظات والمناقشات ↗',
+      btnTitle: 'حول KuroCat-2K / اقتراحات',
+      title: 'KuroCat-2K (Community Fork)',
+      sub: 'نسخة مطورة من qianyiai/KuroCat (MIT)',
+      ghBtn: '⭐ GitHub (KuroCat-2K) ↗',
+      discBtn: '💬 Issues / الملاحظات ↗',
+      upstreamBtn: '🙏 المشروع الأصلي qianyiai/KuroCat ↗',
     },
   };
-  const picked = byOverseas[loc] ?? {
-    btnTitle: 'Follow & Feedback',
-    title: 'Follow & Feedback',
-    sub: 'Open-source project · your star means a lot',
-    ghBtn: '⭐ Star on GitHub ↗',
-    discBtn: '💬 Feedback & Discussions ↗',
-  };
-  return {
-    isZh: false,
-    ...picked,
-    copyBtn: '',
-    copiedBtn: '',
-    footL: '',
-    footR: '',
-  };
+  return (
+    byOverseas[loc] ?? {
+      btnTitle: 'About KuroCat-2K / Feedback',
+      title: 'KuroCat-2K (Community Fork)',
+      sub: 'Fork based on qianyiai/KuroCat (MIT)',
+      ghBtn: '⭐ GitHub (KuroCat-2K) ↗',
+      discBtn: '💬 Issues / Feedback ↗',
+      upstreamBtn: '🙏 Upstream qianyiai/KuroCat ↗',
+    }
+  );
 }
 
 function clearFollowHoverTimers(): void {
@@ -873,21 +869,10 @@ function syncFollowPopoverUI(): void {
   }
   if (followPopoverTitleEl) followPopoverTitleEl.textContent = copy.title;
   if (followPopoverSubEl) followPopoverSubEl.textContent = copy.sub;
-  if (followPopoverZhEl) followPopoverZhEl.classList.toggle('hidden', !copy.isZh);
-  if (followPopoverEnEl) followPopoverEnEl.classList.toggle('hidden', copy.isZh);
-  if (copy.isZh) {
-    if (followPopoverQrImgEl && followPopoverQrImgEl.getAttribute('src') !== douyinFollowQrUrl) {
-      followPopoverQrImgEl.src = douyinFollowQrUrl;
-    }
-    if (btnFollowCopyDyEl && !btnFollowCopyDyEl.classList.contains('is-copied')) {
-      btnFollowCopyDyEl.textContent = copy.copyBtn;
-    }
-    if (followPopoverFootLEl) followPopoverFootLEl.textContent = copy.footL;
-    if (followPopoverFootREl) followPopoverFootREl.textContent = copy.footR;
-  } else {
-    if (btnFollowOpenGhEl) btnFollowOpenGhEl.textContent = copy.ghBtn;
-    if (btnFollowOpenDiscEl) btnFollowOpenDiscEl.textContent = copy.discBtn;
-  }
+  if (followPopoverEnEl) followPopoverEnEl.classList.remove('hidden');
+  if (btnFollowOpenGhEl) btnFollowOpenGhEl.textContent = copy.ghBtn;
+  if (btnFollowOpenDiscEl) btnFollowOpenDiscEl.textContent = copy.discBtn;
+  if (btnFollowOpenUpstreamEl) btnFollowOpenUpstreamEl.textContent = copy.upstreamBtn;
 }
 
 function clearVolumeHoverTimers(): void {
@@ -3867,7 +3852,7 @@ async function bootstrap(): Promise<void> {
           void invoke('open_wardrobe_window').catch(() => {});
           break;
         case 'copy-visit-uid': {
-          void resolveCanonicalMenuVisitUid(inTauriMode).then((uid) =>
+          void resolveCanonicalMenuVisitUid(inTauriMode, getCurrentMenuIdentityScope()).then((uid) =>
             copyTextToClipboard(uid).then((ok) => {
               if (ok) {
                 showMenuVisitBanner(`✓ 已复制 ${uid}！快发给好友`, 'ok', false);
@@ -3895,8 +3880,9 @@ async function bootstrap(): Promise<void> {
             break;
           }
           if (input) input.value = uid;
-          const savedMatch = (lastMenuVisitSnap?.savedFriends ?? getSavedFriends()).find((f) => f.uid === uid);
-          const recentMatch = (lastMenuVisitSnap?.recentFriends ?? getRecentFriends()).find((f) => f.uid === uid);
+          const scope = getCurrentMenuIdentityScope();
+          const savedMatch = (lastMenuVisitSnap?.savedFriends ?? getSavedFriends(scope)).find((f) => f.uid === uid);
+          const recentMatch = (lastMenuVisitSnap?.recentFriends ?? getRecentFriends(scope)).find((f) => f.uid === uid);
           const displayLabel = savedMatch
             ? savedMatch.remark || savedMatch.lastNick || uid
             : recentMatch?.nick;
@@ -4026,6 +4012,84 @@ async function bootstrap(): Promise<void> {
             showMenuVisitBanner(bannerText, 'waiting', false);
             void sendVisitMenuCmd({ action: 'match-join', vibe: selectedMenuMatchVibe });
           }
+          break;
+        }
+        case 'visit-toggle-route-panel': {
+          toggleVisitRoutePanel();
+          break;
+        }
+        case 'visit-probe-routes': {
+          setVisitRouteStatus('正在并发探测当前服务池线路延迟…', false);
+          void sendVisitMenuCmd({ action: 'route-probe' });
+          break;
+        }
+        case 'visit-toggle-route-editor': {
+          toggleVisitRouteEditor();
+          break;
+        }
+        case 'visit-add-route-row': {
+          appendVisitRouteEditorRow('', '');
+          break;
+        }
+        case 'visit-save-route-pool': {
+          submitVisitRouteEditor();
+          break;
+        }
+        case 'visit-toggle-share-key': {
+          visitShareIncludeKey = !visitShareIncludeKey;
+          syncVisitShareKeyToggleUI();
+          break;
+        }
+        case 'visit-clear-route-key': {
+          visitRouteClearKeyRequested = !visitRouteClearKeyRequested;
+          syncVisitRouteClearKeyUI();
+          break;
+        }
+        case 'visit-delete-route-pool': {
+          const targetId = visitRouteEditingPoolId;
+          if (!targetId || targetId === OFFICIAL_POOL_ID || targetId === SELF_HOSTED_POOL_ID) break;
+          document.getElementById('visit-route-editor')?.classList.add('hidden');
+          visitRouteEditingPoolId = null;
+          visitRouteClearKeyRequested = false;
+          setVisitRouteStatus('已删除该自定义服务池', false);
+          void sendVisitMenuCmd({ action: 'route-delete-pool', poolId: targetId });
+          break;
+        }
+        case 'visit-copy-route-share': {
+          const cfg = lastMenuVisitSnap?.routeConfig ?? loadVisitRouteConfig();
+          const pool = getActiveVisitRoutePool(cfg);
+          if (!pool.entries.some((e) => e.enabled)) {
+            setVisitRouteStatus('当前服务池暂无可分享的线路入口', true);
+            break;
+          }
+          const includeKey = Boolean(pool.hasAccessKey && visitShareIncludeKey);
+          visitShareIncludeKey = false;
+          syncVisitShareKeyToggleUI();
+          setVisitRouteStatus(
+            includeKey
+              ? `✓ 已请求复制「${pool.name}」分享码（含密钥，请妥善保管）`
+              : `✓ 已请求复制「${pool.name}」分享码（不含访问密钥）`,
+            false,
+          );
+          void sendVisitMenuCmd({ action: 'route-copy-share', poolId: pool.id, includeKey });
+          break;
+        }
+        case 'visit-toggle-route-import': {
+          toggleVisitRouteImportBox();
+          break;
+        }
+        case 'visit-submit-route-import': {
+          const input = document.getElementById('vr-import-input') as HTMLInputElement | null;
+          const raw = input?.value.trim() || '';
+          const decoded = decodeRoutePoolShareCode(raw);
+          if (!decoded.ok) {
+            setVisitRouteStatus(`⚠️ ${decoded.error}`, true);
+            break;
+          }
+          if (input) input.value = '';
+          document.getElementById('visit-route-import-box')?.classList.add('hidden');
+          setVisitRouteStatus(`✓ 正在导入并切换至「${decoded.pool.name}」…`, false);
+          void sendVisitMenuCmd({ action: 'route-import-share', code: raw });
           break;
         }
         case 'visit-friend-request': {
@@ -4327,7 +4391,7 @@ async function bootstrap(): Promise<void> {
           const url =
             cachedUpdateInfo?.changelogUrl ||
             cachedUpdateInfo?.releaseUrl ||
-            'https://github.com/qianyiai/KuroCat/releases/latest';
+            'https://github.com/YuanXia119/KuroCat-2K/releases/latest';
           void invoke('open_release_page', { url });
           closeMenu();
           break;
@@ -4994,27 +5058,6 @@ async function bootstrap(): Promise<void> {
     });
   }
 
-  btnFollowCopyDyEl?.addEventListener('click', (e) => {
-    e.stopPropagation();
-    void copyTextToClipboard(FOLLOW_DOUYIN_ID)
-      .then((ok) => {
-        if (!ok || !btnFollowCopyDyEl) return;
-        const copy = getFollowPopoverCopy();
-        btnFollowCopyDyEl.classList.add('is-copied');
-        btnFollowCopyDyEl.textContent = copy.copiedBtn;
-        if (followCopyResetTimer !== null) {
-          window.clearTimeout(followCopyResetTimer);
-        }
-        followCopyResetTimer = window.setTimeout(() => {
-          followCopyResetTimer = null;
-          if (!btnFollowCopyDyEl) return;
-          btnFollowCopyDyEl.classList.remove('is-copied');
-          btnFollowCopyDyEl.textContent = getFollowPopoverCopy().copyBtn;
-        }, 1800);
-      })
-      .catch(() => {});
-  });
-
   const openFollowUrl = (url: string) => {
     closeFollowPopover();
     if (!inTauriMode) {
@@ -5026,12 +5069,17 @@ async function bootstrap(): Promise<void> {
 
   btnFollowOpenGhEl?.addEventListener('click', (e) => {
     e.stopPropagation();
-    openFollowUrl('https://github.com/qianyiai/KuroCat/');
+    openFollowUrl('https://github.com/YuanXia119/KuroCat-2K');
   });
 
   btnFollowOpenDiscEl?.addEventListener('click', (e) => {
     e.stopPropagation();
-    openFollowUrl('https://github.com/qianyiai/KuroCat/discussions');
+    openFollowUrl('https://github.com/YuanXia119/KuroCat-2K/issues');
+  });
+
+  btnFollowOpenUpstreamEl?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    openFollowUrl('https://github.com/qianyiai/KuroCat');
   });
 
   if (btnHeaderMuteEl && volumePopoverEl) {
@@ -6178,7 +6226,7 @@ function syncVisitSubtabDom(snap: VisitPublicSnapshot | null): void {
   const matchBtn = document.getElementById('btn-visit-subtab-match');
   const paneFriends = document.getElementById('visit-pane-friends');
   const paneMatch = document.getElementById('visit-pane-match');
-  const friendsCount = (snap?.savedFriends ?? getSavedFriends()).length;
+  const friendsCount = (snap?.savedFriends ?? getSavedFriends(getCurrentMenuIdentityScope())).length;
   const reqCount = snap?.incomingFriendRequests?.length ?? 0;
   const hasGuest = Boolean(snap && (snap.phase === 'visiting' || snap.phase === 'peeking'));
   const isMatching = Boolean(snap?.matching);
@@ -6292,7 +6340,7 @@ function closeMenuFriendChatViewer(): void {
 async function refreshMenuChatHistory(peerUid?: string | null, scrollToBottom = false): Promise<void> {
   const targetUid = peerUid ?? viewingChatFriendUid;
   const seq = ++menuChatLoadSeq;
-  const res = await listVisitChatHistory(targetUid);
+  const res = await listVisitChatHistory(targetUid, getCurrentMenuIdentityScope());
   if (seq !== menuChatLoadSeq) return;
   menuChatHistoryEnabled = res.enabled;
   menuChatPeerCounts = res.peerCounts;
@@ -6404,7 +6452,7 @@ function renderMenuSavedFriendsList(snap: VisitPublicSnapshot): void {
   const listEl = document.getElementById('visit-friends-list');
   if (!sec || !listEl) return;
 
-  const friends: SavedFriendEntry[] = snap.savedFriends ?? getSavedFriends();
+  const friends: SavedFriendEntry[] = snap.savedFriends ?? getSavedFriends(getCurrentMenuIdentityScope());
   if (friends.length === 0) {
     sec.classList.add('hidden');
     emptyEl?.classList.remove('hidden');
@@ -6579,7 +6627,7 @@ function renderMenuSavedFriendsList(snap: VisitPublicSnapshot): void {
           const nextRemark = inp.value.trim().slice(0, 16);
           editingFriendUid = null;
           expandedFriendUid = null;
-          const nextList = updateFriendRemark(f.uid, nextRemark);
+          const nextList = updateFriendRemark(f.uid, nextRemark, getCurrentMenuIdentityScope());
           void sendVisitMenuCmd({ action: 'update-friend-remark', uid: f.uid, remark: nextRemark });
           showMenuVisitBanner(`✏️ 已备注「${nextRemark || f.lastNick || f.uid}」`, 'ok', false);
           renderMenuSavedFriendsList({ ...snap, savedFriends: nextList });
@@ -6642,7 +6690,7 @@ function renderMenuSavedFriendsList(snap: VisitPublicSnapshot): void {
           if (viewingChatFriendUid === f.uid) {
             closeMenuFriendChatViewer();
           }
-          const nextList = removeSavedFriend(f.uid);
+          const nextList = removeSavedFriend(f.uid, getCurrentMenuIdentityScope());
           void sendVisitMenuCmd({ action: 'delete-friend', uid: f.uid });
           showMenuVisitBanner(`🗑️ 已移除好友「${displayName}」`, 'info', false);
           renderMenuVisitSnapshot({ ...snap, savedFriends: nextList });
@@ -6726,7 +6774,7 @@ function renderMenuRecentFriends(snap: VisitPublicSnapshot): void {
   const recentRow = document.getElementById('visit-recent-row');
   if (!recentRow) return;
   recentRow.innerHTML = '';
-  const savedFriends = snap.savedFriends ?? getSavedFriends();
+  const savedFriends = snap.savedFriends ?? getSavedFriends(getCurrentMenuIdentityScope());
   const savedUids = new Set(savedFriends.map((f) => f.uid));
   const unsavedRecent = snap.recentFriends.filter((f) => !savedUids.has(f.uid));
   if (snap.phase === 'idle' && unsavedRecent.length > 0) {
@@ -6837,7 +6885,7 @@ function renderMenuVisitSnapshot(snap: VisitPublicSnapshot): void {
   const roomControls = document.getElementById('visit-room-controls');
   const playIdleBox = document.getElementById('visit-play-idle');
   const demoRow = document.getElementById('visit-demo-row');
-  const savedFriends = snap.savedFriends ?? getSavedFriends();
+  const savedFriends = snap.savedFriends ?? getSavedFriends(getCurrentMenuIdentityScope());
 
   const hadWaiting = visitWasWaitingOutgoing;
   const hadMatching = visitWasMatching;
@@ -6853,13 +6901,17 @@ function renderMenuVisitSnapshot(snap: VisitPublicSnapshot): void {
     netDotEl.className = `visit-net-dot ${snap.status === 'online' ? 'online' : snap.status === 'offline' ? 'offline' : ''}`;
   }
   if (netTextEl) {
-    if (snap.status === 'online') netTextEl.textContent = `已连线 · ${snap.rttMs}ms`;
-    else if (snap.status === 'reconnecting') netTextEl.textContent = '重连中…';
-    else netTextEl.textContent = '连接中继…';
+    const shortPool = snap.route?.poolKind === 'self-hosted' ? '自建' : '官方';
+    if (snap.status === 'online') netTextEl.textContent = `${shortPool} · ${snap.rttMs}ms`;
+    else if (snap.status === 'reconnecting') netTextEl.textContent = `${shortPool} · 重连中`;
+    else if (snap.status === 'connecting') netTextEl.textContent = `${shortPool} · 连接中`;
+    else netTextEl.textContent = `${shortPool} · 未连线`;
   }
   if (onlineEl) {
-    onlineEl.textContent = `在线 ${snap.onlineCount} 猫`;
+    onlineEl.textContent = `${snap.onlineCount} 猫`;
+    onlineEl.classList.toggle('hidden', snap.status !== 'online');
   }
+  renderMenuVisitRoutes(snap);
   const incomingReqCount = snap.incomingFriendRequests?.length ?? 0;
   const isVisitLive = snap.phase !== 'idle' || isWaitingOutgoing || Boolean(snap.matching);
   if (visitTabBadgeEl) {
@@ -6979,9 +7031,19 @@ function getCurrentCatNameTagFallback(): string {
   return entry?.name?.trim().slice(0, 16) || '';
 }
 
-function readStoredLocalVisitUid(): string {
+function getCurrentMenuIdentityScope(): string {
+  if (lastMenuVisitSnap?.identityScope) return lastMenuVisitSnap.identityScope;
+  return getPoolIdentityScope(getActiveVisitRoutePool(loadVisitRouteConfig()));
+}
+
+function readStoredLocalVisitUid(scope?: string): string {
+  const effectiveScope = scope ?? getCurrentMenuIdentityScope();
+  const key =
+    !effectiveScope || effectiveScope === OFFICIAL_IDENTITY_SCOPE
+      ? VISIT_UID_STORAGE_KEY
+      : `${VISIT_UID_STORAGE_KEY}__${effectiveScope}`;
   try {
-    const existing = localStorage.getItem(VISIT_UID_STORAGE_KEY);
+    const existing = localStorage.getItem(key);
     if (existing && isCanonicalOwnUid(existing)) return existing;
   } catch {
     // ignore storage errors
@@ -6989,30 +7051,390 @@ function readStoredLocalVisitUid(): string {
   return '';
 }
 
-async function resolveCanonicalMenuVisitUid(useTauri: boolean): Promise<string> {
-  if (lastMenuVisitSnap?.myUid && isCanonicalOwnUid(lastMenuVisitSnap.myUid)) {
+let visitRoutePanelOpen = false;
+let visitRouteEditingPoolId: string | null = null;
+let visitRouteStatusTimer: number | null = null;
+let visitShareIncludeKey = false;
+let visitRouteClearKeyRequested = false;
+
+function syncVisitShareKeyToggleUI(): void {
+  const btn = document.getElementById('btn-visit-share-with-key') as HTMLButtonElement | null;
+  if (!btn) return;
+  btn.textContent = visitShareIncludeKey ? '🔑 含密钥：开（谨慎）' : '🔑 含密钥：关';
+  btn.classList.toggle('is-warn', visitShareIncludeKey);
+  btn.setAttribute('aria-pressed', visitShareIncludeKey ? 'true' : 'false');
+}
+
+function syncVisitRouteClearKeyUI(): void {
+  const btn = document.getElementById('btn-vr-clear-key') as HTMLButtonElement | null;
+  if (!btn) return;
+  btn.textContent = visitRouteClearKeyRequested ? '取消清除' : '清除密钥';
+  btn.classList.toggle('is-warn', visitRouteClearKeyRequested);
+}
+
+function setVisitRouteStatus(text: string, isError = false): void {
+  const el = document.getElementById('visit-route-status');
+  if (!el) return;
+  if (!text) {
+    el.classList.add('hidden');
+    el.textContent = '';
+    return;
+  }
+  el.textContent = text;
+  el.classList.toggle('is-error', isError);
+  el.classList.remove('hidden');
+  if (visitRouteStatusTimer !== null) window.clearTimeout(visitRouteStatusTimer);
+  visitRouteStatusTimer = window.setTimeout(() => {
+    visitRouteStatusTimer = null;
+    el.classList.add('hidden');
+  }, 4200);
+}
+
+function toggleVisitRoutePanel(force?: boolean): void {
+  visitRoutePanelOpen = force !== undefined ? force : !visitRoutePanelOpen;
+  const body = document.getElementById('visit-route-body');
+  const head = document.getElementById('btn-visit-route-accordion');
+  body?.classList.toggle('hidden', !visitRoutePanelOpen);
+  head?.setAttribute('aria-expanded', visitRoutePanelOpen ? 'true' : 'false');
+  if (visitRoutePanelOpen && lastMenuVisitSnap) {
+    renderMenuVisitRoutes(lastMenuVisitSnap);
+  }
+}
+
+function appendVisitRouteEditorRow(label: string, wsUrl: string): void {
+  const container = document.getElementById('vr-entry-rows');
+  if (!container) return;
+  const row = document.createElement('div');
+  row.className = 'vr-entry-row';
+
+  const labelInput = document.createElement('input');
+  labelInput.type = 'text';
+  labelInput.className = 'visit-mini-input vr-entry-label';
+  labelInput.placeholder = '备注';
+  labelInput.maxLength = 24;
+  labelInput.value = label;
+
+  const urlInput = document.createElement('input');
+  urlInput.type = 'text';
+  urlInput.className = 'visit-mini-input vr-entry-url';
+  urlInput.placeholder = 'wss://relay.example.com/ws/visit';
+  urlInput.maxLength = 512;
+  urlInput.value = wsUrl;
+  urlInput.spellcheck = false;
+
+  const delBtn = document.createElement('button');
+  delBtn.type = 'button';
+  delBtn.className = 'vf-btn del';
+  delBtn.textContent = '✕';
+  delBtn.title = '移除此入口';
+  delBtn.addEventListener('click', () => {
+    if (container.querySelectorAll('.vr-entry-row').length > 1) {
+      row.remove();
+    } else {
+      labelInput.value = '';
+      urlInput.value = '';
+    }
+  });
+
+  row.append(labelInput, urlInput, delBtn);
+  container.appendChild(row);
+}
+
+function toggleVisitRouteEditor(): void {
+  const editor = document.getElementById('visit-route-editor');
+  const importBox = document.getElementById('visit-route-import-box');
+  if (!editor) return;
+  const opening = editor.classList.contains('hidden');
+  importBox?.classList.add('hidden');
+  editor.classList.toggle('hidden', !opening);
+  if (!opening) {
+    visitRouteEditingPoolId = null;
+    return;
+  }
+
+  toggleVisitRoutePanel(true);
+  const cfg = lastMenuVisitSnap?.routeConfig ?? loadVisitRouteConfig();
+  const activePool = getActiveVisitRoutePool(cfg);
+  const targetPool =
+    activePool.kind === 'self-hosted'
+      ? activePool
+      : cfg.pools.find((p) => p.id === SELF_HOSTED_POOL_ID) ?? activePool;
+  visitRouteEditingPoolId = targetPool.id;
+
+  const nameInput = document.getElementById('vr-pool-name') as HTMLInputElement | null;
+  const keyInput = document.getElementById('vr-pool-key') as HTMLInputElement | null;
+  const clearKeyBtn = document.getElementById('btn-vr-clear-key') as HTMLButtonElement | null;
+  const delPoolBtn = document.getElementById('btn-vr-delete-pool') as HTMLButtonElement | null;
+  const rowsWrap = document.getElementById('vr-entry-rows');
+  visitRouteClearKeyRequested = false;
+  syncVisitRouteClearKeyUI();
+  if (nameInput) nameInput.value = targetPool.name || '自建中继';
+  if (keyInput) {
+    // Never prefill plaintext accessKey in the menu window.
+    keyInput.value = '';
+    keyInput.placeholder = targetPool.hasAccessKey
+      ? '已存密钥（留空保持不变，输入新值覆盖）'
+      : '可选 Access Key（留空无密钥）';
+  }
+  clearKeyBtn?.classList.toggle('hidden', !targetPool.hasAccessKey);
+  delPoolBtn?.classList.toggle(
+    'hidden',
+    Boolean(targetPool.builtin) || targetPool.id === OFFICIAL_POOL_ID || targetPool.id === SELF_HOSTED_POOL_ID,
+  );
+  if (rowsWrap) {
+    rowsWrap.innerHTML = '';
+    if (targetPool.entries.length > 0) {
+      for (const e of targetPool.entries) {
+        appendVisitRouteEditorRow(e.label, e.wsUrl);
+      }
+    } else {
+      appendVisitRouteEditorRow('主线', '');
+    }
+  }
+}
+
+function toggleVisitRouteImportBox(): void {
+  const importBox = document.getElementById('visit-route-import-box');
+  const editor = document.getElementById('visit-route-editor');
+  if (!importBox) return;
+  const opening = importBox.classList.contains('hidden');
+  editor?.classList.add('hidden');
+  visitRouteEditingPoolId = null;
+  importBox.classList.toggle('hidden', !opening);
+  if (opening) {
+    toggleVisitRoutePanel(true);
+    (document.getElementById('vr-import-input') as HTMLInputElement | null)?.focus();
+  }
+}
+
+function submitVisitRouteEditor(): void {
+  const nameInput = document.getElementById('vr-pool-name') as HTMLInputElement | null;
+  const keyInput = document.getElementById('vr-pool-key') as HTMLInputElement | null;
+  const rowsWrap = document.getElementById('vr-entry-rows');
+  if (!rowsWrap) return;
+
+  const name = nameInput?.value.trim() || '自建中继';
+  const typedKey = keyInput?.value.trim() || '';
+  const keyMode: 'keep' | 'set' | 'clear' = typedKey
+    ? 'set'
+    : visitRouteClearKeyRequested
+      ? 'clear'
+      : 'keep';
+  const entries: VisitRouteEntry[] = [];
+  let invalidCount = 0;
+
+  rowsWrap.querySelectorAll('.vr-entry-row').forEach((row, idx) => {
+    const label = (row.querySelector('.vr-entry-label') as HTMLInputElement | null)?.value.trim() || '';
+    const rawUrl = (row.querySelector('.vr-entry-url') as HTMLInputElement | null)?.value.trim() || '';
+    if (!rawUrl) return;
+    const valid = validateVisitWsUrl(rawUrl);
+    if (!valid) {
+      invalidCount += 1;
+      return;
+    }
+    entries.push({
+      id: `sh-${idx + 1}`,
+      label: label || (idx === 0 ? '主线' : `备线 ${idx}`),
+      wsUrl: valid,
+      enabled: true,
+    });
+  });
+
+  if (invalidCount > 0) {
+    setVisitRouteStatus('⚠️ 存在非法地址：公网须使用 wss://，ws:// 仅限本机/局域网/Tailscale', true);
+    return;
+  }
+  if (entries.length === 0) {
+    setVisitRouteStatus('请至少填写 1 条合法的 WebSocket 入口地址', true);
+    return;
+  }
+
+  const poolId = visitRouteEditingPoolId && visitRouteEditingPoolId !== 'official'
+    ? visitRouteEditingPoolId
+    : SELF_HOSTED_POOL_ID;
+  const prevCfg = lastMenuVisitSnap?.routeConfig ?? loadVisitRouteConfig();
+  const prevPool = prevCfg.pools.find((p) => p.id === poolId);
+  const pool: VisitRoutePool = {
+    id: poolId,
+    name,
+    kind: 'self-hosted',
+    builtin: Boolean(prevPool?.builtin) || poolId === SELF_HOSTED_POOL_ID,
+    identityScope: prevPool?.identityScope,
+    ...(keyMode === 'set' ? { accessKey: typedKey } : {}),
+    pinnedEntryId: null,
+    entries,
+  };
+  document.getElementById('visit-route-editor')?.classList.add('hidden');
+  visitRouteEditingPoolId = null;
+  visitRouteClearKeyRequested = false;
+  syncVisitRouteClearKeyUI();
+  setVisitRouteStatus(`✓ 已保存「${name}」（${entries.length} 条入口），正在连接…`, false);
+  void sendVisitMenuCmd({ action: 'route-save-pool', pool, activate: true, keyMode });
+}
+
+function renderMenuVisitRoutes(snap: VisitPublicSnapshot): void {
+  const cfg = snap.routeConfig ?? loadVisitRouteConfig();
+  const activePool = getActiveVisitRoutePool(cfg);
+  const route = snap.route;
+
+  const poolBadge = document.getElementById('visit-route-pool-badge');
+  const rttCue = document.getElementById('visit-route-rtt-cue');
+  const poolsEl = document.getElementById('visit-route-pools');
+  const entriesEl = document.getElementById('visit-route-entries');
+  const probeBtn = document.getElementById('btn-visit-probe-routes') as HTMLButtonElement | null;
+
+  if (poolBadge) {
+    poolBadge.textContent = activePool.kind === 'self-hosted' ? activePool.name : '官方';
+  }
+  if (rttCue) {
+    if (route?.probing) {
+      rttCue.textContent = '测速中…';
+    } else if (snap.status === 'online') {
+      rttCue.textContent = `${snap.rttMs}ms`;
+    } else if (snap.status === 'reconnecting') {
+      rttCue.textContent = '重连中';
+    } else {
+      rttCue.textContent = `${activePool.entries.filter((e) => e.enabled).length} 入口`;
+    }
+  }
+  if (probeBtn) {
+    probeBtn.disabled = Boolean(route?.probing);
+    probeBtn.textContent = route?.probing ? '⏳ 测速中' : '⚡ 测速';
+  }
+  const shareOptsEl = document.getElementById('visit-route-share-opts');
+  if (shareOptsEl) {
+    shareOptsEl.classList.toggle('hidden', !activePool.hasAccessKey);
+    if (!activePool.hasAccessKey && visitShareIncludeKey) {
+      visitShareIncludeKey = false;
+    }
+    syncVisitShareKeyToggleUI();
+  }
+
+  if (poolsEl) {
+    poolsEl.innerHTML = '';
+    for (const pool of cfg.pools) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = `visit-route-pool-pill${pool.id === activePool.id ? ' active' : ''}`;
+      const icon = pool.kind === 'self-hosted' ? '🏠 ' : '☁️ ';
+      btn.textContent = `${icon}${pool.name}`;
+      btn.title = pool.entries.length > 0 ? `${pool.entries.length} 条入口` : '暂未配置入口，点击编辑添加';
+      btn.addEventListener('click', () => {
+        if (!pool.entries.some((e) => e.enabled)) {
+          toggleVisitRoutePanel(true);
+          const editor = document.getElementById('visit-route-editor');
+          if (editor?.classList.contains('hidden')) toggleVisitRouteEditor();
+          setVisitRouteStatus('请先填写自建中继 WebSocket 地址并保存', false);
+          return;
+        }
+        void sendVisitMenuCmd({ action: 'route-select-pool', poolId: pool.id });
+      });
+      poolsEl.appendChild(btn);
+    }
+  }
+
+  if (entriesEl) {
+    entriesEl.innerHTML = '';
+    const probeMap = new Map((route?.probes ?? []).map((p) => [p.entryId, p]));
+    const enabledEntries = activePool.entries.filter((e) => e.enabled);
+    if (enabledEntries.length === 0) {
+      const empty = document.createElement('div');
+      empty.className = 'visit-route-hint';
+      empty.textContent = '暂未配置入口，点击下方「编辑」添加或「导入」好友分享码';
+      entriesEl.appendChild(empty);
+    } else {
+      for (const entry of enabledEntries) {
+        const isCurrent = route?.entryId === entry.id;
+        const isPinned = activePool.pinnedEntryId === entry.id;
+        const probe = probeMap.get(entry.id);
+
+        const rowBtn = document.createElement('button');
+        rowBtn.type = 'button';
+        rowBtn.className = `visit-route-entry${isCurrent ? ' is-active' : ''}`;
+        rowBtn.title = isPinned ? '已锁定此线路（点击下方按钮恢复自动择优）' : '点击锁定使用此线路';
+
+        const left = document.createElement('div');
+        left.className = 'visit-route-entry-left';
+        const nameEl = document.createElement('span');
+        nameEl.className = 'visit-route-entry-name';
+        const prefix = isPinned ? '📌 ' : isCurrent ? '● ' : '○ ';
+        nameEl.textContent = `${prefix}${entry.label}`;
+        const hostEl = document.createElement('span');
+        hostEl.className = 'visit-route-entry-host';
+        hostEl.textContent = extractHostLabel(entry.wsUrl);
+        left.append(nameEl, hostEl);
+
+        const rttEl = document.createElement('span');
+        rttEl.className = 'visit-route-rtt';
+        if (probe) {
+          if (!probe.ok) {
+            rttEl.textContent = probe.error === 'timeout' ? '超时' : '离线';
+            rttEl.classList.add('bad');
+          } else if (probe.fallback) {
+            rttEl.textContent = '可达';
+            rttEl.classList.add('good');
+          } else {
+            rttEl.textContent = `${probe.rttMs}ms`;
+            rttEl.classList.add(probe.rttMs <= 80 ? 'good' : probe.rttMs <= 220 ? 'warn' : 'bad');
+          }
+        } else if (isCurrent && snap.status === 'online') {
+          rttEl.textContent = `${snap.rttMs}ms`;
+          rttEl.classList.add(snap.rttMs <= 80 ? 'good' : snap.rttMs <= 220 ? 'warn' : 'bad');
+        } else {
+          rttEl.textContent = '待测';
+        }
+
+        rowBtn.append(left, rttEl);
+        rowBtn.addEventListener('click', () => {
+          void sendVisitMenuCmd({ action: 'route-pin-entry', entryId: isPinned ? null : entry.id });
+        });
+        entriesEl.appendChild(rowBtn);
+      }
+
+      if (activePool.pinnedEntryId && enabledEntries.length > 1) {
+        const autoBtn = document.createElement('button');
+        autoBtn.type = 'button';
+        autoBtn.className = 'visit-mini-btn visit-route-auto-btn';
+        autoBtn.textContent = '⚡ 取消锁定，恢复自动择优';
+        autoBtn.addEventListener('click', () => {
+          void sendVisitMenuCmd({ action: 'route-pin-entry', entryId: null });
+        });
+        entriesEl.appendChild(autoBtn);
+      }
+    }
+  }
+}
+
+async function resolveCanonicalMenuVisitUid(useTauri: boolean, scope: string): Promise<string> {
+  if (
+    lastMenuVisitSnap?.myUid &&
+    lastMenuVisitSnap?.identityScope === scope &&
+    isCanonicalOwnUid(lastMenuVisitSnap.myUid)
+  ) {
     return lastMenuVisitSnap.myUid;
   }
-  const existingLocalUid = readStoredLocalVisitUid();
-  if (useTauri) {
+  const existingLocalUid = readStoredLocalVisitUid(scope);
+  if (useTauri && scope === OFFICIAL_IDENTITY_SCOPE) {
     try {
       const synced = await invoke<string>('sync_client_uid', { uid: existingLocalUid || '' });
       if (synced && isCanonicalOwnUid(synced)) {
-        return saveVisitUid(synced);
+        return saveVisitUid(synced, scope);
       }
     } catch {
       // fall through to local UID fallback
     }
   }
-  return existingLocalUid || getOrCreateVisitUid();
+  return existingLocalUid || getOrCreateVisitUid(scope);
 }
 
 async function initMenuVisitDrawer(inTauri: boolean): Promise<void> {
-  const uid = await resolveCanonicalMenuVisitUid(inTauri);
+  const initialScope = getCurrentMenuIdentityScope();
+  const uid = await resolveCanonicalMenuVisitUid(inTauri, initialScope);
   const nick = getSavedVisitNick(getCurrentCatNameTagFallback());
   renderMenuVisitSnapshot({
     myUid: uid,
     myNick: nick,
+    identityScope: initialScope,
     status: 'connecting',
     rttMs: 0,
     onlineCount: 1,
@@ -7023,8 +7445,8 @@ async function initMenuVisitDrawer(inTauri: boolean): Promise<void> {
     doorPolicy: normalizeVisitDoorPolicy(getSavedVisitDoorPolicy()),
     pendingKnock: null,
     room: null,
-    recentFriends: getRecentFriends(),
-    savedFriends: getSavedFriends(),
+    recentFriends: getRecentFriends(initialScope),
+    savedFriends: getSavedFriends(initialScope),
   });
 
   const nickInput = document.getElementById('visit-nick-input') as HTMLInputElement | null;
@@ -7093,7 +7515,7 @@ async function initMenuVisitDrawer(inTauri: boolean): Promise<void> {
     const targetUid = viewingChatFriendUid;
     const targetName = viewingChatFriendName || targetUid;
     resetMenuChatClearConfirm();
-    void clearVisitChatHistory(targetUid).then(() => {
+    void clearVisitChatHistory(targetUid, getCurrentMenuIdentityScope()).then(() => {
       viewingChatRecords = [];
       delete menuChatPeerCounts[targetUid];
       renderMenuFriendChatPanel(false);

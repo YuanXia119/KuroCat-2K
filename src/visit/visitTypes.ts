@@ -2,6 +2,21 @@ import type { CollarColorId } from '../catEngine3d';
 import type { CatNameTagConfig } from '../catNameTag';
 import type { CatSkinConfig } from '../catSkins';
 import type { AccessorySlot, AccessoryTabSlot, AccessoryTransform, CustomCatParts2D } from '../wardrobeTypes';
+import type {
+  VisitActiveRouteInfo,
+  VisitRouteConfig,
+  VisitRouteEntry,
+  VisitRoutePool,
+  VisitRouteProbeResult,
+} from './visitRoutes';
+
+export type {
+  VisitActiveRouteInfo,
+  VisitRouteConfig,
+  VisitRouteEntry,
+  VisitRoutePool,
+  VisitRouteProbeResult,
+};
 
 export type VisitHubTab = 'desk' | 'piano';
 export type VisitCoopGameId = 'fishing' | 'cafe';
@@ -285,11 +300,20 @@ export type VisitMenuCommand =
   | { action: 'open-piano-coop' }
   | { action: 'invite-coop-skill'; pluginId: string; skillCode: string; skillName: string; version: string }
   | { action: 'demo-knock'; breed?: string; nick?: string }
-  | { action: 'update-nick'; nick: string };
+  | { action: 'update-nick'; nick: string }
+  | { action: 'route-select-pool'; poolId: string }
+  | { action: 'route-pin-entry'; entryId: string | null }
+  | { action: 'route-probe' }
+  | { action: 'route-save-pool'; pool: VisitRoutePool; activate?: boolean; keyMode?: 'keep' | 'set' | 'clear' }
+  | { action: 'route-delete-pool'; poolId: string }
+  | { action: 'route-copy-share'; poolId?: string; includeKey?: boolean }
+  | { action: 'route-import-share'; code: string }
+  | { action: 'route-reset-defaults' };
 
 export interface VisitPublicSnapshot {
   myUid: string;
   myNick: string;
+  identityScope?: string;
   status: VisitConnectionStatus;
   rttMs: number;
   onlineCount: number;
@@ -312,6 +336,8 @@ export interface VisitPublicSnapshot {
   incomingFriendRequests?: VisitIncomingFriendRequest[];
   notice?: string;
   noticeKind?: VisitNoticeKind;
+  route?: VisitActiveRouteInfo;
+  routeConfig?: VisitRouteConfig;
 }
 
 export interface VisitGuestSyncPayload {
@@ -503,22 +529,41 @@ export function generateAlphanumericVisitUid(): string {
   return `KC-${chars.join('')}`;
 }
 
-export function saveVisitUid(uid: string): string {
+function getVisitStorage(): Storage | null {
+  try {
+    return typeof globalThis !== 'undefined' && globalThis.localStorage
+      ? globalThis.localStorage
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+function scopedVisitKey(baseKey: string, scope?: string): string {
+  const s = scope?.trim();
+  if (!s || s === 'official') return baseKey;
+  return `${baseKey}__${s}`;
+}
+
+export function saveVisitUid(uid: string, scope?: string): string {
   const clean = normalizeUidInput(uid);
+  const storage = getVisitStorage();
   if (UID_PATTERN.test(clean)) {
     try {
-      localStorage.setItem(VISIT_UID_STORAGE_KEY, clean);
+      storage?.setItem(scopedVisitKey(VISIT_UID_STORAGE_KEY, scope), clean);
     } catch {
       // ignore
     }
     return clean;
   }
-  return getOrCreateVisitUid();
+  return getOrCreateVisitUid(scope);
 }
 
-export function getOrCreateVisitUid(): string {
+export function getOrCreateVisitUid(scope?: string): string {
+  const storage = getVisitStorage();
+  const key = scopedVisitKey(VISIT_UID_STORAGE_KEY, scope);
   try {
-    const existing = localStorage.getItem(VISIT_UID_STORAGE_KEY);
+    const existing = storage?.getItem(key);
     // Keep any already-upgraded 7-char alphanumeric UID or admin-assigned vanity UID; auto-upgrade legacy 6-digit UIDs cleanly!
     if (existing && isCanonicalOwnUid(existing)) return existing;
   } catch {
@@ -526,24 +571,40 @@ export function getOrCreateVisitUid(): string {
   }
   const uid = generateAlphanumericVisitUid();
   try {
-    localStorage.setItem(VISIT_UID_STORAGE_KEY, uid);
+    storage?.setItem(key, uid);
   } catch {
     // ignore
   }
   return uid;
 }
 
-export function getOrCreateVisitToken(): string {
+export function saveVisitToken(token: string, scope?: string): string {
+  const clean = token.trim();
+  if (/^[0-9a-f]{32,64}$/i.test(clean)) {
+    const storage = getVisitStorage();
+    try {
+      storage?.setItem(scopedVisitKey(VISIT_TOKEN_STORAGE_KEY, scope), clean);
+    } catch {
+      // ignore
+    }
+    return clean;
+  }
+  return getOrCreateVisitToken(scope);
+}
+
+export function getOrCreateVisitToken(scope?: string): string {
+  const storage = getVisitStorage();
+  const key = scopedVisitKey(VISIT_TOKEN_STORAGE_KEY, scope);
   try {
-    const existing = localStorage.getItem(VISIT_TOKEN_STORAGE_KEY)?.trim();
+    const existing = storage?.getItem(key)?.trim();
     if (existing && /^[0-9a-f]{32,64}$/i.test(existing)) return existing;
   } catch {
     // ignore
   }
   const bytes = new Uint8Array(16);
   try {
-    if (typeof crypto !== 'undefined' && crypto.getRandomValues) {
-      crypto.getRandomValues(bytes);
+    if (typeof globalThis.crypto !== 'undefined' && globalThis.crypto.getRandomValues) {
+      globalThis.crypto.getRandomValues(bytes);
     } else {
       for (let i = 0; i < bytes.length; i++) bytes[i] = Math.floor(Math.random() * 256);
     }
@@ -552,7 +613,7 @@ export function getOrCreateVisitToken(): string {
   }
   const token = Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
   try {
-    localStorage.setItem(VISIT_TOKEN_STORAGE_KEY, token);
+    storage?.setItem(key, token);
   } catch {
     // ignore
   }
@@ -670,9 +731,10 @@ export function saveVisitGuestProp(prop: VisitGuestProp): VisitGuestProp {
   return clean;
 }
 
-export function getRecentFriends(): RecentFriendEntry[] {
+export function getRecentFriends(scope?: string): RecentFriendEntry[] {
+  const storage = getVisitStorage();
   try {
-    const raw = localStorage.getItem(VISIT_RECENT_STORAGE_KEY);
+    const raw = storage?.getItem(scopedVisitKey(VISIT_RECENT_STORAGE_KEY, scope));
     if (!raw) return [];
     const arr = JSON.parse(raw);
     if (!Array.isArray(arr)) return [];
@@ -690,23 +752,25 @@ export function getRecentFriends(): RecentFriendEntry[] {
   }
 }
 
-export function rememberRecentFriend(uid: string, nick: string): RecentFriendEntry[] {
-  const cur = getRecentFriends().filter((x) => x.uid !== uid);
+export function rememberRecentFriend(uid: string, nick: string, scope?: string): RecentFriendEntry[] {
+  const cur = getRecentFriends(scope).filter((x) => x.uid !== uid);
   const next: RecentFriendEntry[] = [
     { uid, nick: nick.trim().slice(0, 16) || uid, lastSeenAt: Date.now() },
     ...cur,
   ].slice(0, 6);
+  const storage = getVisitStorage();
   try {
-    localStorage.setItem(VISIT_RECENT_STORAGE_KEY, JSON.stringify(next));
+    storage?.setItem(scopedVisitKey(VISIT_RECENT_STORAGE_KEY, scope), JSON.stringify(next));
   } catch {
     // ignore
   }
   return next;
 }
 
-export function getSavedFriends(): SavedFriendEntry[] {
+export function getSavedFriends(scope?: string): SavedFriendEntry[] {
+  const storage = getVisitStorage();
   try {
-    const raw = localStorage.getItem(VISIT_FRIENDS_STORAGE_KEY);
+    const raw = storage?.getItem(scopedVisitKey(VISIT_FRIENDS_STORAGE_KEY, scope));
     if (!raw) return [];
     const arr = JSON.parse(raw);
     if (!Array.isArray(arr)) return [];
@@ -724,10 +788,11 @@ export function getSavedFriends(): SavedFriendEntry[] {
   }
 }
 
-function persistSavedFriends(list: SavedFriendEntry[]): SavedFriendEntry[] {
+function persistSavedFriends(list: SavedFriendEntry[], scope?: string): SavedFriendEntry[] {
   const trimmed = list.slice(0, 200);
+  const storage = getVisitStorage();
   try {
-    localStorage.setItem(VISIT_FRIENDS_STORAGE_KEY, JSON.stringify(trimmed));
+    storage?.setItem(scopedVisitKey(VISIT_FRIENDS_STORAGE_KEY, scope), JSON.stringify(trimmed));
   } catch {
     // ignore
   }
@@ -739,10 +804,11 @@ export function upsertSavedFriend(
   remarkRaw?: string,
   lastNick?: string,
   lastBreed?: string,
+  scope?: string,
 ): SavedFriendEntry[] {
   const uid = normalizeUidInput(uidRaw);
-  if (!UID_PATTERN.test(uid)) return getSavedFriends();
-  const list = getSavedFriends();
+  if (!UID_PATTERN.test(uid)) return getSavedFriends(scope);
+  const list = getSavedFriends(scope);
   const idx = list.findIndex((f) => f.uid === uid);
   const cleanRemark = (remarkRaw ?? '').trim().slice(0, 16);
   const cleanNick = (lastNick ?? '').trim().slice(0, 16) || undefined;
@@ -757,7 +823,7 @@ export function upsertSavedFriend(
       lastVisitAt: now,
     };
     list.splice(idx, 1);
-    return persistSavedFriends([updated, ...list]);
+    return persistSavedFriends([updated, ...list], scope);
   }
   const entry: SavedFriendEntry = {
     uid,
@@ -767,38 +833,39 @@ export function upsertSavedFriend(
     savedAt: now,
     lastVisitAt: now,
   };
-  return persistSavedFriends([entry, ...list]);
+  return persistSavedFriends([entry, ...list], scope);
 }
 
-export function updateFriendRemark(uidRaw: string, remarkRaw: string): SavedFriendEntry[] {
+export function updateFriendRemark(uidRaw: string, remarkRaw: string, scope?: string): SavedFriendEntry[] {
   const uid = normalizeUidInput(uidRaw);
-  if (!UID_PATTERN.test(uid)) return getSavedFriends();
+  if (!UID_PATTERN.test(uid)) return getSavedFriends(scope);
   const cleanRemark = remarkRaw.trim().slice(0, 16);
-  const list = getSavedFriends();
+  const list = getSavedFriends(scope);
   const idx = list.findIndex((f) => f.uid === uid);
   if (idx < 0) {
-    return upsertSavedFriend(uid, cleanRemark || uid);
+    return upsertSavedFriend(uid, cleanRemark || uid, undefined, undefined, scope);
   }
   const prev = list[idx];
   list[idx] = {
     ...prev,
     remark: cleanRemark || prev.lastNick || prev.uid,
   };
-  return persistSavedFriends(list);
+  return persistSavedFriends(list, scope);
 }
 
-export function removeSavedFriend(uidRaw: string): SavedFriendEntry[] {
+export function removeSavedFriend(uidRaw: string, scope?: string): SavedFriendEntry[] {
   const uid = normalizeUidInput(uidRaw);
-  const list = getSavedFriends().filter((f) => f.uid !== uid);
-  return persistSavedFriends(list);
+  const list = getSavedFriends(scope).filter((f) => f.uid !== uid);
+  return persistSavedFriends(list, scope);
 }
 
 export function resolveFriendDisplayName(
   uid: string,
   fallbackNick: string,
   friends?: SavedFriendEntry[],
+  scope?: string,
 ): string {
-  const list = friends ?? getSavedFriends();
+  const list = friends ?? getSavedFriends(scope);
   const found = list.find((f) => f.uid === uid);
   if (found && found.remark.trim() && found.remark.trim() !== uid) {
     return found.remark.trim();

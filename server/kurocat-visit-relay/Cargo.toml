@@ -1,0 +1,28 @@
+[package]
+name = "kurocat-visit-relay"
+version = "0.1.0"
+edition = "2021"
+description = "High-concurrency, low-memory self-hosted Visit relay server compatible with KuroCat wire protocol"
+license = "MIT"
+
+[dependencies]
+axum = { version = "0.8", features = ["ws", "json", "query"] }
+dashmap = "6"
+futures-util = "0.3"
+rand = "0.8"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+subtle = "2"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "signal", "sync", "time", "fs"] }
+tower-http = { version = "0.6", features = ["cors"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+
+[dev-dependencies]
+tokio-tungstenite = "0.26"
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+strip = true

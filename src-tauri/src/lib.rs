@@ -7906,9 +7906,10 @@ fn is_allowed_release_url(url: &str) -> bool {
     if u.chars().any(|c| c.is_control() || c.is_whitespace()) {
         return false;
     }
-    u.starts_with("https://github.com/qianyiai/KuroCat/")
-        || u.starts_with("https://kurocat.org/")
-        || u.starts_with("https://cnb.cool/kurocat/KuroCat/")
+    u == "https://github.com/YuanXia119/KuroCat-2K"
+        || u.starts_with("https://github.com/YuanXia119/KuroCat-2K/")
+        || u == "https://github.com/qianyiai/KuroCat"
+        || u.starts_with("https://github.com/qianyiai/KuroCat/")
 }
 
 #[tauri::command]
@@ -7917,7 +7918,7 @@ fn open_release_page(url: Option<String>) {
     let safe = if is_allowed_release_url(candidate) {
         candidate.trim()
     } else {
-        "https://github.com/qianyiai/KuroCat/releases/latest"
+        "https://github.com/YuanXia119/KuroCat-2K/releases/latest"
     };
     updater::open_url_in_browser(safe);
 }

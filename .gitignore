@@ -21,3 +21,6 @@ android/app/src/main/assets/web/
 *.keystore
 *.apk
 *.aab
+server/kurocat-visit-relay/target/
+server/kurocat-visit-relay/data/
+server/kurocat-visit-relay/.env

@@ -1,0 +1,23 @@
+[Unit]
+Description=KuroCat Self-Hosted Visit Relay Server
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=relay
+Group=relay
+WorkingDirectory=/var/lib/kurocat-relay
+EnvironmentFile=-/etc/kurocat-relay.env
+ExecStart=/usr/local/bin/kurocat-visit-relay
+Restart=always
+RestartSec=2
+LimitNOFILE=65536
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+ReadWritePaths=/var/lib/kurocat-relay
+
+[Install]
+WantedBy=multi-user.target

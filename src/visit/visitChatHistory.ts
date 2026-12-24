@@ -29,6 +29,8 @@ export const VISIT_CHAT_MAX_PER_PEER = 200;
 const VISIT_CHAT_MAX_PEERS = 80;
 const VISIT_CHAT_MAX_RETENTION_MS = 30 * 24 * 60 * 60 * 1000;
 const FALLBACK_STORAGE_KEY = 'kurocat_visit_chat_history_v1';
+const SCOPED_PEER_PREFIX_RE = /^s_([0-9a-f]{8})-(.+)$/;
+const SELF_HOSTED_SCOPE_RE = /^sh_([0-9a-f]{8})$/;
 
 interface FallbackStore {
   version: number;
@@ -37,6 +39,62 @@ interface FallbackStore {
 }
 
 let recordIdSeq = 0;
+
+function getChatStorage(): Storage | null {
+  try {
+    return typeof globalThis !== 'undefined' && globalThis.localStorage
+      ? globalThis.localStorage
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+function normalizedScopeTag(scope?: string): string | null {
+  const s = scope?.trim().toLowerCase();
+  if (!s || s === 'official') return null;
+  const m = SELF_HOSTED_SCOPE_RE.exec(s);
+  if (m) return m[1];
+  const hex = s.replace(/[^0-9a-f]/g, '').slice(0, 8).padEnd(8, '0');
+  return hex;
+}
+
+/**
+ * Encodes a peer UID under the active pool's identity scope while staying within
+ * Tauri `normalize_peer_uid` limits (<=32 chars, `[A-Za-z0-9_-]` only).
+ */
+export function encodeScopedPeerKey(peerUid: string, scope?: string): string {
+  const clean = peerUid.trim();
+  if (!clean) return '';
+  const tag = normalizedScopeTag(scope);
+  if (!tag) return clean;
+  return `s_${tag}-${clean}`;
+}
+
+export function decodeScopedPeerKey(storedKey: string, scope?: string): string | null {
+  const tag = normalizedScopeTag(scope);
+  if (!tag) {
+    if (SCOPED_PEER_PREFIX_RE.test(storedKey)) return null;
+    return storedKey;
+  }
+  const prefix = `s_${tag}-`;
+  if (!storedKey.startsWith(prefix)) return null;
+  return storedKey.slice(prefix.length) || null;
+}
+
+function filterPeerCountsByScope(
+  rawCounts: Record<string, number> | undefined,
+  scope?: string,
+): Record<string, number> {
+  const out: Record<string, number> = {};
+  if (!rawCounts || typeof rawCounts !== 'object') return out;
+  for (const [k, v] of Object.entries(rawCounts)) {
+    const decoded = decodeScopedPeerKey(k, scope);
+    if (!decoded) continue;
+    out[decoded] = v;
+  }
+  return out;
+}
 
 function isTauriRuntime(): boolean {
   return typeof window !== 'undefined' && Boolean((window as unknown as Record<string, unknown>).__TAURI_INTERNALS__);
@@ -72,8 +130,9 @@ export function formatVisitChatTime(ts: number, nowMs = Date.now()): string {
 }
 
 function readFallbackStore(): FallbackStore {
+  const storage = getChatStorage();
   try {
-    const raw = localStorage.getItem(FALLBACK_STORAGE_KEY);
+    const raw = storage?.getItem(FALLBACK_STORAGE_KEY);
     if (!raw) return { version: 1, enabled: true, peers: {} };
     const parsed = JSON.parse(raw) as Partial<FallbackStore>;
     const peers: Record<string, VisitChatRecord[]> = {};
@@ -99,6 +158,7 @@ function readFallbackStore(): FallbackStore {
 }
 
 function writeFallbackStore(store: FallbackStore): void {
+  const storage = getChatStorage();
   try {
     const entries = Object.entries(store.peers);
     if (entries.length > VISIT_CHAT_MAX_PEERS) {
@@ -109,45 +169,50 @@ function writeFallbackStore(store: FallbackStore): void {
       });
       store.peers = Object.fromEntries(entries.slice(0, VISIT_CHAT_MAX_PEERS));
     }
-    localStorage.setItem(FALLBACK_STORAGE_KEY, JSON.stringify(store));
+    storage?.setItem(FALLBACK_STORAGE_KEY, JSON.stringify(store));
   } catch {
     // ignore storage quota errors in web preview
   }
 }
 
-export async function listVisitChatHistory(peerUid?: string | null): Promise<VisitChatHistoryListResult> {
+export async function listVisitChatHistory(
+  peerUid?: string | null,
+  scope?: string,
+): Promise<VisitChatHistoryListResult> {
   const cleanUid = peerUid?.trim() || null;
+  const scopedKey = cleanUid ? encodeScopedPeerKey(cleanUid, scope) : null;
   if (isTauriRuntime()) {
     try {
       const res = await invoke<VisitChatHistoryListResult>('visit_chat_history_list', {
-        peerUid: cleanUid,
+        peerUid: scopedKey,
       });
       return {
         enabled: res?.enabled !== false,
         records: Array.isArray(res?.records) ? res.records : [],
-        peerCounts: res?.peerCounts && typeof res.peerCounts === 'object' ? res.peerCounts : {},
+        peerCounts: filterPeerCountsByScope(res?.peerCounts, scope),
       };
     } catch {
       return { enabled: true, records: [], peerCounts: {} };
     }
   }
   const store = readFallbackStore();
-  const peerCounts: Record<string, number> = {};
+  const rawCounts: Record<string, number> = {};
   for (const [uid, recs] of Object.entries(store.peers)) {
-    peerCounts[uid] = recs.length;
+    rawCounts[uid] = recs.length;
   }
   return {
     enabled: store.enabled,
-    records: cleanUid ? [...(store.peers[cleanUid] ?? [])] : [],
-    peerCounts,
+    records: scopedKey ? [...(store.peers[scopedKey] ?? [])] : [],
+    peerCounts: filterPeerCountsByScope(rawCounts, scope),
   };
 }
 
 export async function appendVisitChatRecord(
   peerUid: string,
   record: VisitChatRecord,
+  scope?: string,
 ): Promise<VisitChatRecord | null> {
-  const uid = peerUid.trim();
+  const uid = encodeScopedPeerKey(peerUid, scope);
   if (!uid || !record.text.trim()) return null;
   if (isTauriRuntime()) {
     try {
@@ -169,8 +234,12 @@ export async function appendVisitChatRecord(
   return record;
 }
 
-export async function appendVisitChatBatch(peerUid: string, records: VisitChatRecord[]): Promise<number> {
-  const uid = peerUid.trim();
+export async function appendVisitChatBatch(
+  peerUid: string,
+  records: VisitChatRecord[],
+  scope?: string,
+): Promise<number> {
+  const uid = encodeScopedPeerKey(peerUid, scope);
   if (!uid || records.length === 0) return 0;
   if (isTauriRuntime()) {
     try {
@@ -202,8 +271,9 @@ export async function updateVisitChatRecordText(
   peerUid: string,
   recordId: string,
   text: string,
+  scope?: string,
 ): Promise<boolean> {
-  const uid = peerUid.trim();
+  const uid = encodeScopedPeerKey(peerUid, scope);
   const cleanText = text.trim();
   if (!uid || !recordId || !cleanText) return false;
   if (isTauriRuntime()) {
@@ -227,19 +297,29 @@ export async function updateVisitChatRecordText(
   return true;
 }
 
-export async function clearVisitChatHistory(peerUid?: string | null): Promise<void> {
+export async function clearVisitChatHistory(
+  peerUid?: string | null,
+  scope?: string,
+): Promise<void> {
   const cleanUid = peerUid?.trim() || null;
+  const scopedKey = cleanUid ? encodeScopedPeerKey(cleanUid, scope) : null;
   if (isTauriRuntime()) {
     try {
-      await invoke<void>('visit_chat_history_clear', { peerUid: cleanUid });
+      await invoke<void>('visit_chat_history_clear', { peerUid: scopedKey });
     } catch {
       // ignore
     }
     return;
   }
   const store = readFallbackStore();
-  if (cleanUid) {
-    delete store.peers[cleanUid];
+  if (scopedKey) {
+    delete store.peers[scopedKey];
+  } else if (scope) {
+    for (const k of Object.keys(store.peers)) {
+      if (decodeScopedPeerKey(k, scope) !== null) {
+        delete store.peers[k];
+      }
+    }
   } else {
     store.peers = {};
   }
